@@ -7,7 +7,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
-![xUnit](https://img.shields.io/badge/tests-xUnit%2018%20passed-success)
+![xUnit](https://img.shields.io/badge/tests-xUnit%2053%20passed-success)
 
 ## 功能
 
@@ -15,12 +15,17 @@
 |---|---|:-:|:-:|:-:|
 | `POST /api/auth/login` | 登入，取得 JWT | 公開 | 公開 | 公開 |
 | `GET /api/auth/me` | 目前使用者的角色與門市 | ✅ | ✅ | ✅ |
-| `GET /api/ingredients` | 列出食材 | 全部門市 | 自己門市 | 自己門市 |
+| `GET /api/ingredients` | 列出食材（員工看不到單價） | 全部門市 | 自己門市 | 自己門市 |
 | `GET /api/ingredients/{id}` | 查詢單一食材 | ✅ | 自己門市 | 自己門市 |
-| `POST /api/ingredients` | 新增食材（欄位驗證、同門市名稱不可重複） | ✅ 需指定門市 | 自己門市 | ❌ 403 |
-| `PUT /api/ingredients/{id}` | 修改食材（樂觀鎖，需帶 `rowVersion`） | ✅ | 自己門市 | ❌ 403 |
+| `POST /api/ingredients` | 新增食材（欄位驗證、同門市名稱不可重複） | ✅ 需指定門市 | 自己門市，**不可設定單價** | ❌ 403 |
+| `PUT /api/ingredients/{id}` | 修改食材（樂觀鎖，需帶 `rowVersion`；單位建立後不可修改） | ✅ | 自己門市，**不可修改單價** | ❌ 403 |
 | `DELETE /api/ingredients/{id}` | 刪除食材（配方使用中則拒絕） | ✅ | 自己門市 | ❌ 403 |
-| `POST /api/products/{id}/serve` | **出餐：依配方整筆扣庫存** | ✅ | 自己門市 | 自己門市 |
+| `GET /api/products`、`GET /api/products/{id}` | 列出／查詢商品與配方 | 全部門市 | 自己門市 | 自己門市 |
+| `POST /api/products` | 新增商品：老闆建立**總部商品**，店長建立**店限定商品** | ✅ 需指定門市 | 自己門市 | ❌ 403 |
+| `PUT /api/products/{id}` | 修改名稱與整份配方（樂觀鎖，需帶 `rowVersion`） | ✅ | 只限店限定商品 | ❌ 403 |
+| `PATCH /api/products/{id}/store-settings` | 調整門市售價、上下架 | ✅ | 自己門市（含總部商品） | ❌ 403 |
+| `DELETE /api/products/{id}` | 刪除商品（已有出餐紀錄則拒絕，請改為下架） | ✅ | 只限店限定商品 | ❌ 403 |
+| `POST /api/products/{id}/serve` | **出餐：依配方整筆扣庫存**（已下架的商品回 404） | ✅ | 自己門市 | 自己門市 |
 
 除了登入以外，所有 API 都需要在標頭帶上 `Authorization: Bearer {token}`。
 
@@ -91,9 +96,31 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 - 資料庫密碼放在 `.env`（Docker 使用）與 .NET **User Secrets**（API 使用），都不進版本控制
 - 以 `dotnet list package --vulnerable --include-transitive` 掃描相依套件，修正了 SQL Server 驅動間接引用的有漏洞套件
 
+### 6. 商品管理：總部定標準，門市在授權內調整
+
+參考 Toast、Square 等連鎖 POS 的做法：
+
+- 老闆建立的**總部商品**，配方由總部統一，各店份量一致、食材成本才能跨店比較；店長只能調整門市售價與上下架
+- 店長建立的**店限定商品**，例如配合在地活動推出的品項，店長可以完整管理
+- **食材單價只能由老闆設定**：之後的叫貨金額與核准上限都以單價計算，下單的人不能自己調整門檻
+- 已有出餐紀錄的商品不能刪除，只能下架，報表才不會斷掉
+
+### 7. 「先檢查、再寫入」的第二道防線
+
+程式先檢查（名稱是否重複、是否有出餐紀錄），再寫入資料庫；兩者之間若剛好有別人改了資料，由資料庫約束擋下。
+
+- `DbErrors.IsViolationOf` 依**約束名稱**判斷是哪一種違反，只把預期的情況轉成 404／409，逾時、死結等其他錯誤照常往外拋並留下紀錄
+- 這類競態用兩個請求同時送出很難穩定重現，測試改用 EF Core 的 `SaveChangesInterceptor`，在寫入前一刻插入「另一位使用者的操作」，讓每種競態都**必定發生**（`RaceConditionTests`，11 個）
+
 ## 開發中：階段 2 叫貨、進貨與報表
 
 補上「叫貨 → 核准 → 收貨入庫 → 報表」的完整流程：老闆（總部）替各分店設定核准規則，店長在規則內自行核准；支援分次到貨、短收結案、超收容差；權限與流程都對照過 Toast、Oracle、Restaurant365 等系統的做法。
+
+| PR | 內容 | 狀態 |
+|---|---|---|
+| 2-1 | 商品與配方管理、食材單價、出餐紀錄（[PR 說明](docs/pull-requests/2-1-product-management.md)） | ✅ 完成 |
+| 2-2 | 叫貨單：建立、查詢、取消、狀態機 | 下一步 |
+| 2-3～2-7 | 核准規則、收貨入庫、報表、Dapper 對照、索引優化 | 規劃中 |
 
 完整的業務規則、狀態圖、資料模型、併發處理與開發進度，請見 **[階段 2 設計文件](docs/phase2-purchasing-design.md)**。
 
@@ -114,13 +141,13 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ## 測試
 
-18 個 xUnit 整合測試，連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）。
+53 個 xUnit 整合測試，連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）。
 
 **出餐扣庫存**（5 個，直接呼叫 Service）：
 
 | 測試 | 驗證 |
 |---|---|
-| 庫存足夠 | 三種食材正確扣除，寫入 3 筆異動紀錄 |
+| 庫存足夠 | 三種食材正確扣除，寫入 3 筆異動紀錄與 1 筆出餐紀錄 |
 | 兩種食材不足 | 列出所有不足項目，**庫存完全沒扣** |
 | 商品不存在 | 回傳 ProductNotFound |
 | 兩個請求同時出餐，庫存足夠 | 兩筆都成功，**沒有少扣** |
@@ -136,7 +163,20 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 門市隔離 | 店長只看到自己門市；讀取、修改、刪除、出餐他店資料皆回 404 且資料未被改動；偽造 `storeId` 仍寫入自己門市 |
 | 老闆 | 看得到所有門市；新增食材必須指定門市 |
 
-為了確認測試真的擋得住錯誤，曾刻意移除門市過濾、角色限制等程式碼，對應的測試皆會失敗。
+**商品與配方管理**（24 個，HTTP 整合測試）：
+
+| 類別 | 驗證 |
+|---|---|
+| 權限邊界 | 老闆建立總部商品、店長建立店限定商品；店長修改或刪除總部商品回 403，但可以調整售價與上下架；員工 403 |
+| 業務規則 | 下架商品不能出餐；有出餐紀錄的商品不能刪除；老闆改配方不會蓋掉門市售價 |
+| 配方驗證 | 空配方、含 null 項目、重複食材、他店食材回 400；同店商品名稱重複回 409 |
+| 樂觀鎖 | 用舊版本號修改商品回 409，第一個人的修改不會被蓋掉；沒帶版本號回 400 |
+| 食材單價 | 只有老闆能設定；員工看不到；修改時沒帶單價會保留原值，不會被歸零 |
+| 資料正確性 | 小數位數超過資料庫欄位時回 400，不會被悄悄四捨五入；食材單位建立後不可修改 |
+
+**競態條件**（11 個，以 `SaveChangesInterceptor` 讓競態必定發生）：出餐時商品被刪除、同時建立同名商品、刪除時剛好有人出餐、修改配方時食材或商品被刪除等，皆回傳正確的 404／409／400，**不會出現 500**。
+
+為了確認測試真的擋得住錯誤，曾刻意移除門市過濾、角色限制、商品樂觀鎖的強制更新等程式碼，對應的測試皆會失敗。
 
 ```bash
 dotnet test
@@ -176,17 +216,22 @@ dotnet run --project src/InventoryApi
 ```
 src/InventoryApi/
 ├─ Auth/          JWT 設定、Token 簽發、角色常數、從 Token 取得門市範圍
-├─ Controllers/   AuthController（登入）、IngredientsController（CRUD）、ServeController（出餐）
-├─ Services/      InventoryService：出餐扣庫存的業務邏輯
-├─ Models/        Store、AppUser、Ingredient、Product、RecipeItem、StockLog
-├─ Dtos/          請求 DTO 與欄位驗證
-├─ Data/          AppDbContext、關聯設定、種子資料
+├─ Controllers/   AuthController（登入）、IngredientsController、ProductsController、ServeController（出餐）
+├─ Services/      InventoryService（出餐扣庫存）、ProductService（商品與配方的權限與規則）
+├─ Models/        Store、AppUser、Ingredient、Product、RecipeItem、StockLog、ServeRecord
+├─ Dtos/          請求與回應 DTO、欄位驗證（含小數位數驗證 DecimalPlacesAttribute）
+├─ Data/          AppDbContext（關聯、約束名稱、種子資料）、DbErrors（辨識約束違反）
 └─ Migrations/    EF Core 資料庫遷移
 tests/InventoryApi.Tests/
-├─ DatabaseFixture.cs        測試資料庫的建立與清除（所有測試共用、依序執行）
-├─ ApiFactory.cs             在記憶體中啟動整個 API，並提供以示範帳號登入的 HttpClient
-├─ InventoryServiceTests.cs  出餐扣庫存的整合測試
-└─ AuthorizationTests.cs     登入、Token、角色與門市隔離的整合測試
+├─ DatabaseFixture.cs          測試資料庫的建立與清除（所有測試共用、依序執行）
+├─ ApiFactory.cs               在記憶體中啟動整個 API，並提供以示範帳號登入的 HttpClient
+├─ InventoryServiceTests.cs    出餐扣庫存的整合測試
+├─ AuthorizationTests.cs       登入、Token、角色與門市隔離的整合測試
+├─ ProductManagementTests.cs   商品、配方、食材單價的整合測試
+└─ RaceConditionTests.cs       「先檢查、再寫入」之間被搶先的競態測試
+docs/
+├─ phase2-purchasing-design.md 階段 2 設計文件
+└─ pull-requests/              各 PR 的說明（背景、設計決策、驗證方式、Code Review 紀錄）
 ```
 
 ## 相關專案
