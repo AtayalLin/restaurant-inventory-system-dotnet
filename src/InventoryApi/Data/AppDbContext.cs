@@ -7,28 +7,68 @@ namespace InventoryApi.Data;
 /// <summary>資料庫入口：每個 DbSet 對應一張資料表</summary>
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
+    // 程式需要辨認的約束名稱（搭配 DbErrors.IsViolationOf）。
+    // 在下方以 HasConstraintName / HasDatabaseName 明確綁定，名稱改動時兩邊會一起改
+    public const string FkServeRecordProduct = "FK_ServeRecords_Products_ProductId";
+    public const string UxProductStoreName = "IX_Products_StoreId_Name";
+    public const string FkRecipeItemIngredient = "FK_RecipeItems_Ingredients_IngredientId";
+    public const string FkRecipeItemProduct = "FK_RecipeItems_Products_ProductId";
+    public const string UxIngredientStoreName = "IX_Ingredients_StoreId_Name";
+    public const string UxRecipeItemProductIngredient = "IX_RecipeItems_ProductId_IngredientId";
+
     public DbSet<Store> Stores => Set<Store>();
     public DbSet<AppUser> Users => Set<AppUser>();
     public DbSet<Ingredient> Ingredients => Set<Ingredient>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<RecipeItem> RecipeItems => Set<RecipeItem>();
     public DbSet<StockLog> StockLogs => Set<StockLog>();
+    public DbSet<ServeRecord> ServeRecords => Set<ServeRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        // ---------- 商品（PR 2-1） ----------
+
+        modelBuilder.Entity<Product>(product =>
+        {
+            // 列舉存成字串而不是 0、1：直接查資料表或寫報表 SQL 時看得懂
+            product.Property(p => p.Source).HasConversion<string>().HasMaxLength(20);
+
+            // 資料庫層再擋一次：來源只能是兩種之一（沿用 Users 角色欄位的做法）
+            product.ToTable(t => t.HasCheckConstraint("CK_Products_Source",
+                $"[Source] IN ('{ProductSource.Headquarters}', '{ProductSource.StoreExclusive}')"));
+
+            // 同一家門市內商品名稱不可重複（與食材相同的規則）
+            product.HasIndex(p => new { p.StoreId, p.Name }).IsUnique().HasDatabaseName(UxProductStoreName);
+
+            // 商品 → 配方項目：維持預設的 CASCADE（刪除商品時一併刪除配方），這裡只是明確綁定約束名稱
+            product.HasMany(p => p.Recipe).WithOne().HasForeignKey(r => r.ProductId)
+                .HasConstraintName(FkRecipeItemProduct);
+        });
+
+        // 出餐紀錄指向商品與門市：Restrict，有出餐紀錄的商品無法被刪除（程式會先檢查並回 409）
+        modelBuilder.Entity<ServeRecord>(record =>
+        {
+            record.HasOne<Product>().WithMany().HasForeignKey(r => r.ProductId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName(FkServeRecordProduct);
+            record.HasOne<Store>().WithMany().HasForeignKey(r => r.StoreId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         // 配方仍在使用的食材不可刪除（預設是 CASCADE，會把配方一起刪掉，風險太高）
         modelBuilder.Entity<RecipeItem>()
             .HasOne(r => r.Ingredient)
             .WithMany()
             .HasForeignKey(r => r.IngredientId)
-            .OnDelete(DeleteBehavior.Restrict);
+            .OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName(FkRecipeItemIngredient);
 
         // 同一家門市內食材名稱不可重複；不同門市可以各有一筆「高麗菜」
-        modelBuilder.Entity<Ingredient>().HasIndex(i => new { i.StoreId, i.Name }).IsUnique();
+        modelBuilder.Entity<Ingredient>().HasIndex(i => new { i.StoreId, i.Name }).IsUnique()
+            .HasDatabaseName(UxIngredientStoreName);
 
         // 同一個商品的配方裡，同一種食材只能出現一次
         modelBuilder.Entity<RecipeItem>()
-            .HasIndex(r => new { r.ProductId, r.IngredientId }).IsUnique();
+            .HasIndex(r => new { r.ProductId, r.IngredientId }).IsUnique()
+            .HasDatabaseName(UxRecipeItemProductIngredient);
 
         // ---------- 門市與使用者 ----------
 
@@ -62,15 +102,17 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
         // 左營店的種子資料 Id 從 101 開始：既有的開發資料庫可能已用 API 新增過 Id 4、5…
         // （例如 InventoryApi.http 的「新增雞蛋」），若沿用小號碼，套用遷移時會主鍵衝突
+        // 單價：高麗菜每公斤 50 元、豬肉片每公斤 280 元、白飯每公斤 35 元、雞蛋每顆 6 元
         modelBuilder.Entity<Ingredient>().HasData(
-            new Ingredient { Id = 1,   StoreId = 1, Name = "高麗菜", Unit = "g",  Stock = 5000, SafetyStock = 1000, MinOrderQty = 3000 },
-            new Ingredient { Id = 2,   StoreId = 1, Name = "豬肉片", Unit = "g",  Stock = 3000, SafetyStock = 800,  MinOrderQty = 2000 },
-            new Ingredient { Id = 3,   StoreId = 1, Name = "白飯",   Unit = "g",  Stock = 8000, SafetyStock = 2000, MinOrderQty = 5000 },
-            new Ingredient { Id = 101, StoreId = 2, Name = "雞蛋",   Unit = "顆", Stock = 200,  SafetyStock = 50,   MinOrderQty = 100 });
+            new Ingredient { Id = 1,   StoreId = 1, Name = "高麗菜", Unit = "g",  Stock = 5000, SafetyStock = 1000, MinOrderQty = 3000, UnitCost = 0.05m },
+            new Ingredient { Id = 2,   StoreId = 1, Name = "豬肉片", Unit = "g",  Stock = 3000, SafetyStock = 800,  MinOrderQty = 2000, UnitCost = 0.28m },
+            new Ingredient { Id = 3,   StoreId = 1, Name = "白飯",   Unit = "g",  Stock = 8000, SafetyStock = 2000, MinOrderQty = 5000, UnitCost = 0.035m },
+            new Ingredient { Id = 101, StoreId = 2, Name = "雞蛋",   Unit = "顆", Stock = 200,  SafetyStock = 50,   MinOrderQty = 100,  UnitCost = 6m });
 
+        // 種子商品都是總部替各門市建立的總部商品
         modelBuilder.Entity<Product>().HasData(
-            new Product { Id = 1,   StoreId = 1, Name = "高麗菜炒肉飯", Price = 120 },
-            new Product { Id = 101, StoreId = 2, Name = "荷包蛋",       Price = 20 });
+            new Product { Id = 1,   StoreId = 1, Name = "高麗菜炒肉飯", Price = 120, Source = ProductSource.Headquarters, IsActive = true },
+            new Product { Id = 101, StoreId = 2, Name = "荷包蛋",       Price = 20,  Source = ProductSource.Headquarters, IsActive = true });
 
         modelBuilder.Entity<RecipeItem>().HasData(
             new RecipeItem { Id = 1,   ProductId = 1,   IngredientId = 1,   Quantity = 150 },

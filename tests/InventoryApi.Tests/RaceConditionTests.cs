@@ -1,0 +1,338 @@
+using System.Security.Claims;
+using InventoryApi.Auth;
+using InventoryApi.Controllers;
+using InventoryApi.Data;
+using InventoryApi.Dtos;
+using InventoryApi.Models;
+using InventoryApi.Services;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+
+namespace InventoryApi.Tests;
+
+/// <summary>
+/// 競態情境（race condition）的測試：程式「先檢查、再寫入」之間，剛好有別人改了資料。
+/// </summary>
+/// <remarks>
+/// 這類問題靠兩個請求同時送出很難穩定重現（多數時候其中一個會先完成）。
+/// 這裡用 <see cref="OtherUserInterceptor"/>：在 SaveChanges 送出 SQL 的前一刻（或剛完成時），
+/// 先用另一條連線執行「另一位使用者的操作」，讓競態每次都必定發生。
+/// 驗證重點：資料庫約束擋下寫入時，API 要回傳清楚的業務結果，而不是未處理的例外（HTTP 500）。
+/// </remarks>
+[Collection(DatabaseCollection.Name)]
+public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
+{
+    private const int HeadStoreId = 1;
+    private const int Cabbage = 1;
+
+    [Fact]
+    public async Task 出餐時商品剛好被刪除_回傳找不到商品且不扣庫存()
+    {
+        var productId = await CreateStoreProductAsync();
+        await SetCabbageStockAsync(99999m);
+
+        // 出餐流程已讀到商品、準備寫入時，另一位店長把商品刪掉
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.Products.Where(p => p.Id == productId).ExecuteDeleteAsync());
+
+        var result = await new InventoryService(db).ServeAsync(productId, quantity: 1, storeId: HeadStoreId);
+
+        Assert.Equal(ServeStatus.ProductNotFound, result.Status);
+        Assert.Equal(99999m, await GetCabbageStockAsync());   // 整筆交易回滾，庫存沒有被扣
+    }
+
+    [Fact]
+    public async Task 建立商品時剛好有人建立同名商品_回傳名稱衝突()
+    {
+        var name = UniqueName();
+
+        // 名稱檢查已通過、準備寫入時，另一位店長搶先建立了同名商品
+        await using var db = CreateContextWithInterceptor(async other =>
+        {
+            other.Products.Add(new Product { StoreId = HeadStoreId, Name = name, Source = ProductSource.StoreExclusive });
+            await other.SaveChangesAsync();
+        });
+
+        var result = await new ProductService(db).CreateAsync(NewRequest(name), storeScope: HeadStoreId);
+
+        Assert.Equal(ProductStatus.Conflict, result.Status);
+    }
+
+    [Fact]
+    public async Task 刪除商品時剛好有人出餐_回傳衝突且商品保留()
+    {
+        var productId = await CreateStoreProductAsync();
+
+        // 「沒有出餐紀錄」的檢查已通過、準備刪除時，店員剛好出了一份
+        await using var db = CreateContextWithInterceptor(async other =>
+        {
+            other.ServeRecords.Add(new ServeRecord { StoreId = HeadStoreId, ProductId = productId, Quantity = 1 });
+            await other.SaveChangesAsync();
+        });
+
+        var result = await new ProductService(db).DeleteAsync(productId, storeScope: HeadStoreId);
+
+        Assert.Equal(ProductStatus.Conflict, result.Status);
+        await using var check = fx.CreateContext();
+        Assert.True(await check.Products.AnyAsync(p => p.Id == productId));
+    }
+
+    [Fact]
+    public async Task 修改配方時用到的食材剛好被刪除_回傳輸入錯誤()
+    {
+        var productId = await CreateStoreProductAsync();
+        var newIngredientId = await CreateIngredientAsync();
+
+        // 配方檢查已通過、準備寫入時，另一位店長把新配方要用的食材刪掉
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.Ingredients.Where(i => i.Id == newIngredientId).ExecuteDeleteAsync());
+
+        var result = await new ProductService(db).UpdateAsync(productId,
+            await NewUpdateAsync(productId, UniqueName(), newIngredientId), storeScope: HeadStoreId);
+
+        Assert.Equal(ProductStatus.Invalid, result.Status);
+    }
+
+    [Fact]
+    public async Task 兩人同時把同一食材加進配方_後寫入的回傳衝突()
+    {
+        var productId = await CreateStoreProductAsync();   // 原配方只有高麗菜
+        var newIngredientId = await CreateIngredientAsync();
+
+        // 準備寫入時，另一位店長搶先把同一個食材加進了這個商品的配方
+        await using var db = CreateContextWithInterceptor(async other =>
+        {
+            other.RecipeItems.Add(new RecipeItem { ProductId = productId, IngredientId = newIngredientId, Quantity = 5 });
+            await other.SaveChangesAsync();
+        });
+
+        var result = await new ProductService(db).UpdateAsync(productId,
+            await NewUpdateAsync(productId, UniqueName(), Cabbage, newIngredientId), storeScope: HeadStoreId);
+
+        Assert.Equal(ProductStatus.Conflict, result.Status);
+    }
+
+    [Fact]
+    public async Task 調整門市設定時商品剛好被刪除_回傳找不到商品()
+    {
+        var productId = await CreateStoreProductAsync();
+
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.Products.Where(p => p.Id == productId).ExecuteDeleteAsync());
+
+        var result = await new ProductService(db).UpdateStoreSettingsAsync(productId,
+            new ProductStoreSettingsRequest { IsActive = false }, storeScope: HeadStoreId);
+
+        Assert.Equal(ProductStatus.NotFound, result.Status);
+    }
+
+    [Fact]
+    public async Task 修改配方時商品剛好被刪除_回傳找不到商品()
+    {
+        var productId = await CreateStoreProductAsync();   // 原配方：高麗菜 10
+        var newIngredientId = await CreateIngredientAsync();
+        var product = await GetProductNameAsync(productId);
+
+        // 名稱與高麗菜用量都不變、只新增一項食材。商品已被刪除，因此會被下列其中一道防線擋下：
+        // 商品列的樂觀鎖（UPDATE 影響 0 筆），或「配方項目 → 商品」的外鍵（INSERT 失敗），兩者都應回傳 NotFound
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.Products.Where(p => p.Id == productId).ExecuteDeleteAsync());
+
+        var result = await new ProductService(db).UpdateAsync(productId, new ProductUpdateRequest
+        {
+            Name = product,
+            Recipe = [new() { IngredientId = Cabbage, Quantity = 10 }, new() { IngredientId = newIngredientId, Quantity = 1 }],
+            RowVersion = await GetRowVersionAsync(productId),
+        }, storeScope: HeadStoreId);
+
+        Assert.Equal(ProductStatus.NotFound, result.Status);
+    }
+
+    [Fact]
+    public async Task 刪除食材時剛好被加進配方_回傳衝突且食材保留()
+    {
+        var ingredientId = await CreateIngredientAsync();
+        var productId = await CreateStoreProductAsync();
+
+        // 「沒有配方使用」的檢查已通過、準備刪除時，另一位店長把這個食材加進了配方
+        await using var db = CreateContextWithInterceptor(async other =>
+        {
+            other.RecipeItems.Add(new RecipeItem { ProductId = productId, IngredientId = ingredientId, Quantity = 1 });
+            await other.SaveChangesAsync();
+        });
+
+        var result = await AsOwner(new IngredientsController(db)).Delete(ingredientId);
+
+        Assert.Equal(StatusCodes.Status409Conflict, Assert.IsAssignableFrom<ObjectResult>(result).StatusCode);
+        await using var check = fx.CreateContext();
+        Assert.True(await check.Ingredients.AnyAsync(i => i.Id == ingredientId));
+    }
+
+    [Fact]
+    public async Task 刪除食材時剛好被出餐扣了庫存_回傳衝突且食材保留()
+    {
+        var ingredientId = await CreateIngredientAsync();
+
+        // 刪除前的檢查都通過、準備刪除時，庫存剛好被更新（RowVersion 跟著變），
+        // 刪除語句帶有 WHERE RowVersion = 讀取時的值，因此影響 0 筆
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.Ingredients.Where(i => i.Id == ingredientId)
+                .ExecuteUpdateAsync(s => s.SetProperty(i => i.Stock, i => i.Stock + 1)));
+
+        var result = await AsOwner(new IngredientsController(db)).Delete(ingredientId);
+
+        Assert.Equal(StatusCodes.Status409Conflict, Assert.IsAssignableFrom<ObjectResult>(result).StatusCode);
+        await using var check = fx.CreateContext();
+        Assert.True(await check.Ingredients.AnyAsync(i => i.Id == ingredientId));
+    }
+
+    [Fact]
+    public async Task 兩人同時刪除同一食材_後刪除的回傳404()
+    {
+        var ingredientId = await CreateIngredientAsync();
+
+        // 準備刪除時，另一位店長已經先刪掉了：結果是「已經不存在」，不該叫使用者重新整理再試
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.Ingredients.Where(i => i.Id == ingredientId).ExecuteDeleteAsync());
+
+        var result = await AsOwner(new IngredientsController(db)).Delete(ingredientId);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task 調整門市設定寫入成功後商品剛好被刪除_回傳找不到商品而不是例外()
+    {
+        var productId = await CreateStoreProductAsync();
+
+        // 寫入已完成、程式重新讀取商品準備回傳之前，另一位店長把商品刪掉
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.Products.Where(p => p.Id == productId).ExecuteDeleteAsync(), When.AfterSave);
+
+        var result = await new ProductService(db).UpdateStoreSettingsAsync(productId,
+            new ProductStoreSettingsRequest { Price = 77 }, storeScope: HeadStoreId);
+
+        Assert.Equal(ProductStatus.NotFound, result.Status);
+    }
+
+    // ---------- 測試輔助 ----------
+
+    /// <summary>
+    /// 讓直接建立的 Controller 以「老闆」身分執行。
+    /// RequestServices 使用 API 的 DI 容器：Controller 的 Problem() 需要從中取得 ProblemDetailsFactory
+    /// </summary>
+    private T AsOwner<T>(T controller) where T : ControllerBase
+    {
+        var identity = new ClaimsIdentity([new Claim(AppClaims.Role, Roles.Owner)], "Test", AppClaims.Username, AppClaims.Role);
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity), RequestServices = api.Services },
+        };
+        return controller;
+    }
+
+    private async Task<string> GetProductNameAsync(int productId)
+    {
+        await using var db = fx.CreateContext();
+        return await db.Products.Where(p => p.Id == productId).Select(p => p.Name).SingleAsync();
+    }
+
+    /// <summary>修改商品的請求：帶上目前的版本號（樂觀鎖），配方中每項用量為 1</summary>
+    private async Task<ProductUpdateRequest> NewUpdateAsync(int productId, string name, params int[] ingredientIds) => new()
+    {
+        Name = name,
+        Recipe = ingredientIds.Select(id => new RecipeItemRequest { IngredientId = id, Quantity = 1 }).ToList(),
+        RowVersion = await GetRowVersionAsync(productId),
+    };
+
+    private async Task<byte[]> GetRowVersionAsync(int productId)
+    {
+        await using var db = fx.CreateContext();
+        return await db.Products.Where(p => p.Id == productId).Select(p => p.RowVersion).SingleAsync();
+    }
+
+    /// <summary>在總店建立一個沒有被任何配方使用的食材（可以被刪除）</summary>
+    private async Task<int> CreateIngredientAsync()
+    {
+        await using var db = fx.CreateContext();
+        var ingredient = new Ingredient { StoreId = HeadStoreId, Name = UniqueName(), Unit = "g" };
+        db.Ingredients.Add(ingredient);
+        await db.SaveChangesAsync();
+        return ingredient.Id;
+    }
+
+    /// <summary>另一位使用者的操作要插在什麼時間點</summary>
+    private enum When
+    {
+        BeforeSave,   // SaveChanges 送出 SQL 之前：模擬「檢查通過後、寫入之前」被搶先
+        AfterSave,    // SaveChanges 完成之後：模擬「寫入成功後、重新讀取之前」被改掉
+    }
+
+    /// <summary>
+    /// 在第一次 SaveChanges 的指定時間點，執行一次 <paramref name="otherUserAction"/>（使用獨立的 DbContext 與連線）
+    /// </summary>
+    private sealed class OtherUserInterceptor(DatabaseFixture fx, Func<AppDbContext, Task> otherUserAction, When when)
+        : SaveChangesInterceptor
+    {
+        private bool _done;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (when == When.BeforeSave) await RunOnceAsync();
+            return result;
+        }
+
+        public override async ValueTask<int> SavedChangesAsync(
+            SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+        {
+            if (when == When.AfterSave) await RunOnceAsync();
+            return result;
+        }
+
+        private async Task RunOnceAsync()
+        {
+            if (_done) return;
+            _done = true;   // 只插隊一次，避免重試迴圈每一輪都被干擾
+            await using var other = fx.CreateContext();
+            await otherUserAction(other);
+        }
+    }
+
+    private AppDbContext CreateContextWithInterceptor(Func<AppDbContext, Task> otherUserAction, When when = When.BeforeSave) =>
+        new(new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlServer(fx.ConnectionString)
+            .AddInterceptors(new OtherUserInterceptor(fx, otherUserAction, when))
+            .Options);
+
+    private static string UniqueName() => $"競態測試-{Guid.NewGuid():N}"[..20];
+
+    private static ProductRequest NewRequest(string name) => new()
+    {
+        Name = name,
+        Price = 50,
+        Recipe = [new RecipeItemRequest { IngredientId = Cabbage, Quantity = 10 }],
+    };
+
+    /// <summary>以總店店長身分建立一個店限定商品（沒有出餐紀錄）</summary>
+    private async Task<int> CreateStoreProductAsync()
+    {
+        await using var db = fx.CreateContext();
+        var result = await new ProductService(db).CreateAsync(NewRequest(UniqueName()), storeScope: HeadStoreId);
+        return result.Product!.Id;
+    }
+
+    private async Task SetCabbageStockAsync(decimal stock)
+    {
+        await using var db = fx.CreateContext();
+        await db.Ingredients.Where(i => i.Id == Cabbage).ExecuteUpdateAsync(s => s.SetProperty(i => i.Stock, stock));
+    }
+
+    private async Task<decimal> GetCabbageStockAsync()
+    {
+        await using var db = fx.CreateContext();
+        return await db.Ingredients.Where(i => i.Id == Cabbage).Select(i => i.Stock).SingleAsync();
+    }
+}

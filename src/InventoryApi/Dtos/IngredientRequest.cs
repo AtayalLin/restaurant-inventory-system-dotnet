@@ -12,14 +12,25 @@ public class IngredientRequest
     [Required(ErrorMessage = "請輸入單位"), MaxLength(20)]
     public string Unit { get; set; } = "";
 
+    // 庫存相關欄位對應資料庫 decimal(10,2)：超過 2 位小數時回 400，避免被資料庫悄悄四捨五入
     [Range(typeof(decimal), "0", "99999999", ErrorMessage = "庫存不可為負數")]
+    [DecimalPlaces(2)]
     public decimal Stock { get; set; }
 
     [Range(typeof(decimal), "0", "99999999", ErrorMessage = "安全庫存不可為負數")]
+    [DecimalPlaces(2)]
     public decimal SafetyStock { get; set; }
 
     [Range(typeof(decimal), "0", "99999999", ErrorMessage = "最低訂購量不可為負數")]
+    [DecimalPlaces(2)]
     public decimal MinOrderQty { get; set; }
+
+    // 單價（每 1 個單位的成本）：叫貨時計算金額用。
+    // 設為可為 null：新增時未提供＝0；修改時未提供＝保留原值。
+    // 單價是後來才加的欄位，舊的前端修改食材時不會送這個欄位，若當成 0 寫入，單價會被悄悄歸零
+    [Range(typeof(decimal), "0", "999999", ErrorMessage = "單價不可為負數")]
+    [DecimalPlaces(4)]                        // 對應資料庫 decimal(10,4)
+    public decimal? UnitCost { get; set; }
 
     // 修改時必填：前端讀取資料時拿到的版本號，送回來給樂觀鎖比對
     public byte[]? RowVersion { get; set; }
@@ -35,5 +46,7 @@ public class IngredientRequest
         entity.Stock = Stock;
         entity.SafetyStock = SafetyStock;
         entity.MinOrderQty = MinOrderQty;
+        if (UnitCost is decimal unitCost)   // 未提供時不動原值（新增時 Entity 預設為 0）
+            entity.UnitCost = unitCost;
     }
 }

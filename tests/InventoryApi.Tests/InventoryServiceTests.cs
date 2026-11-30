@@ -29,6 +29,10 @@ public class InventoryServiceTests(DatabaseFixture fx)
         Assert.Equal(2800m, stocks[2]);   // 3000 - 100×2
         Assert.Equal(7500m, stocks[3]);   // 8000 - 250×2
         Assert.Equal(3, await CountLogsAsync());
+
+        // 出餐紀錄：一次出餐寫一筆（不是每種食材一筆），記錄門市、商品與份數
+        var record = Assert.Single(await GetServeRecordsAsync());
+        Assert.Equal((1, 1, 2), (record.StoreId, record.ProductId, record.Quantity));
     }
 
     [Fact]
@@ -50,6 +54,7 @@ public class InventoryServiceTests(DatabaseFixture fx)
         Assert.Equal(50m, stocks[2]);
         Assert.Equal(8000m, stocks[3]);
         Assert.Equal(0, await CountLogsAsync());
+        Assert.Empty(await GetServeRecordsAsync());   // 出餐失敗，不留出餐紀錄
     }
 
     [Fact]
@@ -102,11 +107,13 @@ public class InventoryServiceTests(DatabaseFixture fx)
         return await new InventoryService(db).ServeAsync(productId: 1, quantity, storeId: null);
     }
 
-    /// <summary>重設三種食材的庫存，並清空異動紀錄，讓每個測試從相同狀態開始</summary>
+    /// <summary>重設三種食材的庫存，並清空異動紀錄與種子商品的出餐紀錄，讓每個測試從相同狀態開始</summary>
     private async Task ResetAsync(decimal cabbage, decimal pork, decimal rice)
     {
         await using var db = fx.CreateContext();
         await db.StockLogs.ExecuteDeleteAsync();
+        // 只清商品 1：其他測試建立的商品有自己的出餐紀錄（例如「有出餐紀錄不能刪除」），不去動它
+        await db.ServeRecords.Where(r => r.ProductId == 1).ExecuteDeleteAsync();
         await SetStockAsync(db, 1, cabbage);
         await SetStockAsync(db, 2, pork);
         await SetStockAsync(db, 3, rice);
@@ -127,5 +134,12 @@ public class InventoryServiceTests(DatabaseFixture fx)
     {
         await using var db = fx.CreateContext();
         return await db.StockLogs.CountAsync();
+    }
+
+    /// <summary>種子商品 1 的出餐紀錄</summary>
+    private async Task<List<Models.ServeRecord>> GetServeRecordsAsync()
+    {
+        await using var db = fx.CreateContext();
+        return await db.ServeRecords.AsNoTracking().Where(r => r.ProductId == 1).ToListAsync();
     }
 }

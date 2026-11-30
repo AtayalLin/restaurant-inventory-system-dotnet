@@ -50,6 +50,13 @@ Content-Type: application/json
 
 { "name": "青蔥", "unit": "g", "stock": 500, "safetyStock": 100, "minOrderQty": 300, "storeId": 2 }
 
+### 3-1. 店長自訂單價（應回 403「食材單價由總部設定」：單價影響叫貨的核准上限，下單的人不能自己決定）
+POST {{host}}/api/ingredients
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "洋蔥", "unit": "g", "stock": 500, "safetyStock": 100, "minOrderQty": 300, "unitCost": 0.03 }
+
 ### 4. 驗證失敗：名稱空白、庫存負數（應回 400，並列出錯誤欄位）
 POST {{host}}/api/ingredients
 Authorization: Bearer {{token}}
@@ -108,3 +115,93 @@ Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "quantity": 1 }
+
+### ==================== 商品與配方（PR 2-1） ====================
+# 規則：老闆建立「總部商品」，店長只能調整售價與上下架；店長建立「店限定商品」，可以完整管理
+
+### 13-0. 以老闆登入（總部）
+# @name bossLogin
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{ "username": "boss", "password": "Demo@1234" }
+
+###
+@bossToken = {{bossLogin.response.body.accessToken}}
+
+### 13. 列出商品與配方（店長只看到總店的商品，配方附食材名稱與單位）
+GET {{host}}/api/products
+Authorization: Bearer {{token}}
+
+### 14. 老闆替總店建立總部商品（應回 201，source = Headquarters）
+# @name hqProduct
+POST {{host}}/api/products
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "name": "豬肉蓋飯", "price": 110, "storeId": 1, "recipe": [ { "ingredientId": 2, "quantity": 120 }, { "ingredientId": 3, "quantity": 250 } ] }
+
+###
+@hqProductId = {{hqProduct.response.body.id}}
+
+### 15. 店長修改總部商品的配方（應回 403「總部商品的名稱與配方只能由總部修改」）
+# 修改商品要帶 rowVersion（樂觀鎖），這裡直接取用第 14 個請求回傳的值
+PUT {{host}}/api/products/{{hqProductId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "豬肉蓋飯", "recipe": [ { "ingredientId": 2, "quantity": 300 } ], "rowVersion": "{{hqProduct.response.body.rowVersion}}" }
+
+### 15-1. 老闆修改總部商品的配方（應回 200；再執行一次會回 409，因為版本號已經改變）
+PUT {{host}}/api/products/{{hqProductId}}
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "name": "豬肉蓋飯", "recipe": [ { "ingredientId": 2, "quantity": 130 }, { "ingredientId": 3, "quantity": 250 } ], "rowVersion": "{{hqProduct.response.body.rowVersion}}" }
+
+### 16. 店長調整總部商品的門市售價（應回 200，price = 99）
+PATCH {{host}}/api/products/{{hqProductId}}/store-settings
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "price": 99 }
+
+### 17. 店長新增店限定商品（應回 201，source = StoreExclusive）
+# @name storeProduct
+POST {{host}}/api/products
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "高麗菜湯", "price": 40, "recipe": [ { "ingredientId": 1, "quantity": 80 } ] }
+
+###
+@storeProductId = {{storeProduct.response.body.id}}
+
+### 18. 配方使用左營店的食材（應回 400）
+POST {{host}}/api/products
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "偷用他店雞蛋", "price": 30, "recipe": [ { "ingredientId": 101, "quantity": 1 } ] }
+
+### 19. 下架店限定商品後出餐（先下架應回 200，再執行 19-1 出餐應回 404）
+PATCH {{host}}/api/products/{{storeProductId}}/store-settings
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "isActive": false }
+
+### 19-1. 出餐已下架的商品（應回 404）
+POST {{host}}/api/products/{{storeProductId}}/serve
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "quantity": 1 }
+
+### 20. 刪除有出餐紀錄的商品（先執行第 8 個請求出餐，應回 409「請改為下架」）
+DELETE {{host}}/api/products/1
+Authorization: Bearer {{bossToken}}
+
+### 21. 刪除沒有出餐紀錄的店限定商品（應回 204）
+DELETE {{host}}/api/products/{{storeProductId}}
+Authorization: Bearer {{token}}

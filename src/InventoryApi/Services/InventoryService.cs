@@ -31,9 +31,10 @@ public class InventoryService(AppDbContext db)
             var product = await db.Products
                 .Include(p => p.Recipe)
                 .ThenInclude(r => r.Ingredient)
-                .FirstOrDefaultAsync(p => p.Id == productId && (storeId == null || p.StoreId == storeId));
+                .FirstOrDefaultAsync(p => p.Id == productId && p.IsActive
+                                          && (storeId == null || p.StoreId == storeId));
 
-            // 商品不存在，或屬於其他門市：都回傳「找不到」，不透露其他門市有哪些商品
+            // 商品不存在、已下架，或屬於其他門市：都回傳「找不到」，不透露其他門市有哪些商品
             if (product is null)
                 return new ServeResult(ServeStatus.ProductNotFound);
 
@@ -60,6 +61,15 @@ public class InventoryService(AppDbContext db)
                 });
             }
 
+            // 出餐紀錄：和扣庫存在同一個交易裡，不會出現「庫存扣了但沒有出餐紀錄」的情況。
+            // 衝突重試時 ChangeTracker.Clear() 會一併清掉這筆，下一輪重新加入，不會重複寫入
+            db.ServeRecords.Add(new ServeRecord
+            {
+                StoreId = product.StoreId,
+                ProductId = product.Id,
+                Quantity = quantity,
+            });
+
             try
             {
                 // 單次 SaveChanges 會包在同一個資料庫交易裡：全部成功，或全部回滾。
@@ -75,6 +85,13 @@ public class InventoryService(AppDbContext db)
 
                 // 清掉這次讀到的舊資料，下一輪重新讀取最新庫存再判斷一次
                 db.ChangeTracker.Clear();
+            }
+            catch (DbUpdateException ex) when (ex.IsViolationOf(AppDbContext.FkServeRecordProduct))
+            {
+                // 讀到商品之後、寫入之前，商品剛好被刪除：出餐紀錄的外鍵擋下寫入，整筆交易回滾（庫存也沒扣）。
+                // 對使用者來說就是「商品不存在」，回 404 而不是 500。
+                // 注意這個 catch 必須放在 DbUpdateConcurrencyException 之後，因為後者是它的子類別
+                return new ServeResult(ServeStatus.ProductNotFound);
             }
         }
     }

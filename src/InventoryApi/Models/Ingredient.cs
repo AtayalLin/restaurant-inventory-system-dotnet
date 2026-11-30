@@ -25,6 +25,11 @@ public class Ingredient
     [Precision(10, 2)]
     public decimal MinOrderQty { get; set; }  // 供應商最低訂購量
 
+    // 單價（每 1 個 Unit 的成本），叫貨時用來計算金額、判斷是否超過核准上限。
+    // 精確到小數 4 位：以公克計價的食材單價很小，例如每公克 0.035 元，只到 2 位會被截成 0.04
+    [Precision(10, 4)]
+    public decimal UnitCost { get; set; }
+
     // 樂觀鎖：對應 SQL Server 的 rowversion 欄位，每次更新時由資料庫自動變更。
     // EF Core 更新時會自動加上 WHERE RowVersion = 原值；
     // 若資料已被他人修改，影響 0 筆，就會丟出 DbUpdateConcurrencyException。

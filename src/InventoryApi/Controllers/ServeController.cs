@@ -15,7 +15,7 @@ public class ServeController(InventoryService inventory) : ControllerBase
     [HttpPost("{id:int}/serve")]
     public async Task<IActionResult> Serve(int id, ServeRequest req)
     {
-        // 門市範圍從 Token 取得；別家門市的商品會得到 ProductNotFound → 404
+        // 門市範圍從 Token 取得；別家門市或已下架的商品會得到 ProductNotFound → 404
         var result = await inventory.ServeAsync(id, req.Quantity, User.GetStoreScope());
 
         if (result.Status == ServeStatus.ProductNotFound)

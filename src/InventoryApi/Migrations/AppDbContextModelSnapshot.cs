@@ -135,10 +135,15 @@ namespace InventoryApi.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<decimal>("UnitCost")
+                        .HasPrecision(10, 4)
+                        .HasColumnType("decimal(10,4)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("StoreId", "Name")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("IX_Ingredients_StoreId_Name");
 
                     b.ToTable("Ingredients");
 
@@ -151,7 +156,8 @@ namespace InventoryApi.Migrations
                             SafetyStock = 1000m,
                             Stock = 5000m,
                             StoreId = 1,
-                            Unit = "g"
+                            Unit = "g",
+                            UnitCost = 0.05m
                         },
                         new
                         {
@@ -161,7 +167,8 @@ namespace InventoryApi.Migrations
                             SafetyStock = 800m,
                             Stock = 3000m,
                             StoreId = 1,
-                            Unit = "g"
+                            Unit = "g",
+                            UnitCost = 0.28m
                         },
                         new
                         {
@@ -171,7 +178,8 @@ namespace InventoryApi.Migrations
                             SafetyStock = 2000m,
                             Stock = 8000m,
                             StoreId = 1,
-                            Unit = "g"
+                            Unit = "g",
+                            UnitCost = 0.035m
                         },
                         new
                         {
@@ -181,7 +189,8 @@ namespace InventoryApi.Migrations
                             SafetyStock = 50m,
                             Stock = 200m,
                             StoreId = 2,
-                            Unit = "顆"
+                            Unit = "顆",
+                            UnitCost = 6m
                         });
                 });
 
@@ -193,6 +202,9 @@ namespace InventoryApi.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -202,28 +214,48 @@ namespace InventoryApi.Migrations
                         .HasPrecision(10, 2)
                         .HasColumnType("decimal(10,2)");
 
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<int>("StoreId")
                         .HasColumnType("int");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("StoreId");
+                    b.HasIndex("StoreId", "Name")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Products_StoreId_Name");
 
-                    b.ToTable("Products");
+                    b.ToTable("Products", t =>
+                        {
+                            t.HasCheckConstraint("CK_Products_Source", "[Source] IN ('Headquarters', 'StoreExclusive')");
+                        });
 
                     b.HasData(
                         new
                         {
                             Id = 1,
+                            IsActive = true,
                             Name = "高麗菜炒肉飯",
                             Price = 120m,
+                            Source = "Headquarters",
                             StoreId = 1
                         },
                         new
                         {
                             Id = 101,
+                            IsActive = true,
                             Name = "荷包蛋",
                             Price = 20m,
+                            Source = "Headquarters",
                             StoreId = 2
                         });
                 });
@@ -251,7 +283,8 @@ namespace InventoryApi.Migrations
                     b.HasIndex("IngredientId");
 
                     b.HasIndex("ProductId", "IngredientId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("IX_RecipeItems_ProductId_IngredientId");
 
                     b.ToTable("RecipeItems");
 
@@ -284,6 +317,35 @@ namespace InventoryApi.Migrations
                             ProductId = 101,
                             Quantity = 1m
                         });
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.ServeRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<int>("StoreId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("StoreId");
+
+                    b.ToTable("ServeRecords");
                 });
 
             modelBuilder.Entity("InventoryApi.Models.StockLog", b =>
@@ -376,15 +438,33 @@ namespace InventoryApi.Migrations
                         .WithMany()
                         .HasForeignKey("IngredientId")
                         .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .IsRequired()
+                        .HasConstraintName("FK_RecipeItems_Ingredients_IngredientId");
 
                     b.HasOne("InventoryApi.Models.Product", null)
                         .WithMany("Recipe")
                         .HasForeignKey("ProductId")
                         .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .IsRequired()
+                        .HasConstraintName("FK_RecipeItems_Products_ProductId");
 
                     b.Navigation("Ingredient");
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.ServeRecord", b =>
+                {
+                    b.HasOne("InventoryApi.Models.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ServeRecords_Products_ProductId");
+
+                    b.HasOne("InventoryApi.Models.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("InventoryApi.Models.Product", b =>
