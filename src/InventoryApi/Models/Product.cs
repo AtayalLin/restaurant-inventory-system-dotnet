@@ -8,6 +8,8 @@ public class Product
 {
     public int Id { get; set; }
 
+    public int StoreId { get; set; }          // 所屬門市：各門市的菜單與配方各自管理
+
     [MaxLength(100)]
     public string Name { get; set; } = "";
 

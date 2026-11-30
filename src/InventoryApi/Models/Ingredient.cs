@@ -8,6 +8,8 @@ public class Ingredient
 {
     public int Id { get; set; }
 
+    public int StoreId { get; set; }          // 所屬門市；新增時由後端依登入者決定，不接受店長自行指定
+
     [MaxLength(100)]                          // 限制長度，才能建立唯一索引（nvarchar(max) 無法建索引）
     public string Name { get; set; } = "";
 

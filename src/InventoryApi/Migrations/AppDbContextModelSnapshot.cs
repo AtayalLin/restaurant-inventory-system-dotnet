@@ -22,6 +22,80 @@ namespace InventoryApi.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("InventoryApi.Models.AppUser", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int?>("StoreId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("Username")
+                        .IsUnique();
+
+                    b.ToTable("Users", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Users_Role", "[Role] IN ('Owner', 'Manager', 'Staff')");
+
+                            t.HasCheckConstraint("CK_Users_StoreRequiredUnlessOwner", "[Role] = 'Owner' OR [StoreId] IS NOT NULL");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            PasswordHash = "AQAAAAIAAYagAAAAEOUO7TmVeTIYtr8nizPbEUoC7R3gdOCbRWPFDo7UWWFPsgfPfU/bOwJ0oTGfDUOB6A==",
+                            Role = "Owner",
+                            Username = "boss"
+                        },
+                        new
+                        {
+                            Id = 2,
+                            PasswordHash = "AQAAAAIAAYagAAAAEAmAktzpeFdv+NYER8AYGIvgNrAYv+jsQUKPOYAeqeWXWtK+kMjoLgj0PPvYeT+XDQ==",
+                            Role = "Manager",
+                            StoreId = 1,
+                            Username = "manager1"
+                        },
+                        new
+                        {
+                            Id = 3,
+                            PasswordHash = "AQAAAAIAAYagAAAAEBlALaW5bQ8FbnCHt7ZXlKcthxZTIA6ShYHyhYAMDbAc1Soy/FuoUL806FQFJSN1ag==",
+                            Role = "Staff",
+                            StoreId = 1,
+                            Username = "staff1"
+                        },
+                        new
+                        {
+                            Id = 4,
+                            PasswordHash = "AQAAAAIAAYagAAAAEGQYVxFOQD9mFcm0vHsoFMRF7HqbpYEVJLmd7QqXuvKKnmnl6sVaUZSuLZkOdx6iGw==",
+                            Role = "Manager",
+                            StoreId = 2,
+                            Username = "manager2"
+                        });
+                });
+
             modelBuilder.Entity("InventoryApi.Models.Ingredient", b =>
                 {
                     b.Property<int>("Id")
@@ -53,6 +127,9 @@ namespace InventoryApi.Migrations
                         .HasPrecision(10, 2)
                         .HasColumnType("decimal(10,2)");
 
+                    b.Property<int>("StoreId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Unit")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -60,7 +137,7 @@ namespace InventoryApi.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Name")
+                    b.HasIndex("StoreId", "Name")
                         .IsUnique();
 
                     b.ToTable("Ingredients");
@@ -73,6 +150,7 @@ namespace InventoryApi.Migrations
                             Name = "高麗菜",
                             SafetyStock = 1000m,
                             Stock = 5000m,
+                            StoreId = 1,
                             Unit = "g"
                         },
                         new
@@ -82,6 +160,7 @@ namespace InventoryApi.Migrations
                             Name = "豬肉片",
                             SafetyStock = 800m,
                             Stock = 3000m,
+                            StoreId = 1,
                             Unit = "g"
                         },
                         new
@@ -91,7 +170,18 @@ namespace InventoryApi.Migrations
                             Name = "白飯",
                             SafetyStock = 2000m,
                             Stock = 8000m,
+                            StoreId = 1,
                             Unit = "g"
+                        },
+                        new
+                        {
+                            Id = 101,
+                            MinOrderQty = 100m,
+                            Name = "雞蛋",
+                            SafetyStock = 50m,
+                            Stock = 200m,
+                            StoreId = 2,
+                            Unit = "顆"
                         });
                 });
 
@@ -112,7 +202,12 @@ namespace InventoryApi.Migrations
                         .HasPrecision(10, 2)
                         .HasColumnType("decimal(10,2)");
 
+                    b.Property<int>("StoreId")
+                        .HasColumnType("int");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("StoreId");
 
                     b.ToTable("Products");
 
@@ -121,7 +216,15 @@ namespace InventoryApi.Migrations
                         {
                             Id = 1,
                             Name = "高麗菜炒肉飯",
-                            Price = 120m
+                            Price = 120m,
+                            StoreId = 1
+                        },
+                        new
+                        {
+                            Id = 101,
+                            Name = "荷包蛋",
+                            Price = 20m,
+                            StoreId = 2
                         });
                 });
 
@@ -173,6 +276,13 @@ namespace InventoryApi.Migrations
                             IngredientId = 3,
                             ProductId = 1,
                             Quantity = 250m
+                        },
+                        new
+                        {
+                            Id = 101,
+                            IngredientId = 101,
+                            ProductId = 101,
+                            Quantity = 1m
                         });
                 });
 
@@ -202,6 +312,62 @@ namespace InventoryApi.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("StockLogs");
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.Store", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Stores");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Name = "高雄總店"
+                        },
+                        new
+                        {
+                            Id = 2,
+                            Name = "左營店"
+                        });
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.AppUser", b =>
+                {
+                    b.HasOne("InventoryApi.Models.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.Ingredient", b =>
+                {
+                    b.HasOne("InventoryApi.Models.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.Product", b =>
+                {
+                    b.HasOne("InventoryApi.Models.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("InventoryApi.Models.RecipeItem", b =>
