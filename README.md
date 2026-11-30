@@ -91,6 +91,12 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 - 資料庫密碼放在 `.env`（Docker 使用）與 .NET **User Secrets**（API 使用），都不進版本控制
 - 以 `dotnet list package --vulnerable --include-transitive` 掃描相依套件，修正了 SQL Server 驅動間接引用的有漏洞套件
 
+## 開發中：階段 2 叫貨、進貨與報表
+
+補上「叫貨 → 核准 → 收貨入庫 → 報表」的完整流程：老闆（總部）替各分店設定核准規則，店長在規則內自行核准；支援分次到貨、短收結案、超收容差；權限與流程都對照過 Toast、Oracle、Restaurant365 等系統的做法。
+
+完整的業務規則、狀態圖、資料模型、併發處理與開發進度，請見 **[階段 2 設計文件](docs/phase2-purchasing-design.md)**。
+
 ## 與 Spring Boot 版的對照
 
 | 概念 | Spring Boot 版 | ASP.NET Core 版 |

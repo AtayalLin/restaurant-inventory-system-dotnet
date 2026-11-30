@@ -1,0 +1,322 @@
+# 階段 2 設計文件：叫貨、進貨與報表
+
+> **狀態**：設計完成，開發中（進度見[第 10 節](#10-開發計畫與進度)）
+> **最後更新**：2026-11-30
+> **前置**：階段 1（JWT 登入、角色權限、多門市資料隔離）
+
+---
+
+## 一分鐘摘要
+
+這是一套多門市餐飲進銷存系統（ASP.NET Core 10 + EF Core + SQL Server）。階段 2 補上「**叫貨 → 核准 → 收貨入庫 → 報表**」的完整流程，重點有四個：
+
+1. **核准權限可以設定，不寫死在程式裡**：老闆（總部）替各分店設定核准規則（金額上限、庫存上限，可另設活動期間規則）。店長在規則內自行核准，超出規則自動轉給老闆。
+2. **權限與流程有業界依據**：商品管理、收貨分工、核准門檻、超收容差等規則，都對照過 Toast、Square、Oracle、Restaurant365 等系統的做法和餐飲業的內部控制原則（見[第 8 節](#8-與業界做法的對照)）。
+3. **併發情境下資料仍然正確**：同時收貨不會重複入庫，同時核准與取消只有一方成功，收貨和出餐同時改庫存也不會算錯。每一種情境都有整合測試驗證。
+4. **同一支報表用 EF Core 和原生 SQL（Dapper）各寫一次**，並附上加索引前後的執行計畫比較。
+
+---
+
+## 1. 要解決的業務問題
+
+| 現況 | 問題 |
+|---|---|
+| 庫存只會因「出餐」減少，沒有補貨流程 | 店長只能直接改庫存數字，沒有紀錄，也沒有人把關 |
+| 所有門市用同一套核准標準 | 大型連鎖若每張單都要老闆核准，流程卡死；若都不用核准，又失去控管。分店辦活動時，叫貨量本來就會暴增 |
+| 供應商常分批送貨、缺貨或多送 | 「一張單一次入庫」的模型無法反映實際情況，帳上庫存和實際不符 |
+| 出餐只記錄「扣了哪些食材」 | 無法統計「每天賣了幾份什麼」 |
+| 商品與配方只能透過種子資料建立 | 總部無法統一菜單；分店也無法配合在地活動調整售價或推出限定品項 |
+
+**分工原則**：系統中的「老闆」角色代表**總部**。總部定標準（商品、標準配方、核准規則），不參與日常採購；店長在授權範圍內自主執行。
+
+---
+
+## 2. 角色與權限
+
+| 操作 | 老闆 Owner | 店長 Manager | 員工 Staff |
+|---|---|---|---|
+| 商品與配方：查詢 | 所有門市 | 自己門市 | 自己門市 |
+| 總部商品：建立、修改配方、刪除 | ✅ | ❌ | ❌ |
+| 總部商品：調整門市售價、上下架 | ✅ | ✅ 自己門市 | ❌ |
+| 店限定商品：新增、修改、刪除 | ✅ | ✅ 自己門市 | ❌ |
+| 核准規則：設定 | ✅ | 唯讀（自己門市） | ❌ |
+| 叫貨單：建立、取消 | 只能取消 | ✅ 自己門市 | ❌ |
+| 叫貨單：核准 | ✅ 所有單據 | 只限**規則內**的單據 | ❌ |
+| 收貨入庫 | ❌ | ✅ | ✅（現場驗收） |
+| 短收結案 | ✅ | ✅ | ❌ |
+| 報表：出餐量、食材消耗 | 所有門市 | 自己門市 | ❌ |
+| 報表：低庫存清單 | 所有門市 | 自己門市 | 自己門市 |
+
+沿用階段 1 的原則：**門市一律從 Token 取得，不信任前端傳入的值**。存取他店資料一律回 404，不讓對方知道資料是否存在。
+
+**兩條內部控制原則**：
+
+- **下單的人不能改核准門檻**：店長對核准規則只能唯讀，否則門檻形同虛設。
+- **下單和收貨盡量由不同人負責**：員工可以收貨，但不能建單。小店人手不足時，店長可以收自己建的單，系統不阻擋，但會在收貨單上標記「建單與收貨為同一人」，方便事後稽核。
+
+---
+
+## 3. 業務規則
+
+### 3.1 叫貨單狀態
+
+```mermaid
+stateDiagram-v2
+    state "待核准 Pending" as Pending
+    state "已核准 Approved" as Approved
+    state "部分到貨 PartiallyReceived" as Partial
+    state "已到齊 Received" as Received
+    state "短收結案 Closed" as Closed
+    state "已取消 Cancelled" as Cancelled
+
+    [*] --> Pending : 店長建立
+    Pending --> Approved : 店長核准（規則內）／老闆核准
+    Pending --> Cancelled : 取消
+    Approved --> Cancelled : 取消（尚未收貨）
+    Approved --> Partial : 收貨，但未到齊
+    Approved --> Received : 收貨，全部到齊
+    Partial --> Partial : 再次收貨，仍未到齊
+    Partial --> Received : 再次收貨，全部到齊
+    Approved --> Closed : 結案（需填原因）
+    Partial --> Closed : 結案（需填原因）
+```
+
+- 不允許的轉換一律回 **409 Conflict**，並說明目前狀態，例如「已到齊的叫貨單不能取消」。
+- **有貨入庫後就不能取消**，只能結案。因為庫存已經加上去，取消會造成帳實不符。
+- **結案是永久的**，結案後不能再收貨；未到的數量也不再視為在途。這是參考 Oracle 餐飲後台的做法。
+- 狀態轉換規則集中寫在 `PurchaseOrder` 的方法裡，不散落在 Controller，方便單獨測試。
+
+### 3.2 核准規則
+
+老闆替每家門市設定規則（`StoreApprovalPolicy`）：
+
+| 欄位 | 意義 | 範例 |
+|---|---|---|
+| `MaxOrderAmount` | 單張叫貨單金額上限 | 5,000 元 |
+| `MaxStockMultiplier` | 單項庫存上限＝該食材安全庫存的 N 倍 | 3 倍 |
+| `OverReceiptTolerancePercent` | 超收容差（見 3.3） | 5% |
+| `StartDate`、`EndDate` | 都是空值代表**平常規則**；有日期代表**活動規則** | 12/1～12/31 |
+
+**判斷流程**（`ApprovalPolicyEvaluator`，不需要資料庫的純邏輯，可以直接做單元測試）：
+
+1. 找出**建單當天**（台灣時間）有效的規則：活動規則優先，沒有活動規則才用平常規則。
+2. 檢查金額：Σ（數量 × 建單時的食材單價）是否在金額上限內。
+3. 檢查每一項的**預估庫存**：現有庫存 ＋ 在途數量（其他已核准但還沒到齊的叫貨單）＋ 本次叫貨量，是否超過安全庫存 × N。把在途數量算進去，才能防止店長把一張大單拆成幾張小單來規避上限。
+4. 全部符合 → 店長可以核准。任一項不符 → 需要老闆核准，並記錄原因，例如「金額 8,200 元超過上限 5,000 元」。
+5. **門市沒有設定任何規則 → 一律需要老闆核准**（安全的預設值）。
+
+**設計重點**：
+
+- **判斷結果在建單時就固定下來**，並記錄套用的是哪一條規則。老闆事後改規則，不會讓已送出的單據結果改變，稽核時查得到依據。
+- **單價在建單時複製一份到叫貨單上**。食材日後漲價，不會改變歷史單據的金額。
+- **同一家門市的活動規則期間不可重疊**，否則系統無法判斷要套用哪一條。
+
+### 3.3 收貨規則
+
+| 情況 | 處理方式 |
+|---|---|
+| 部分到貨 | 叫貨單保持開啟，可以多次收貨，每次產生一張收貨單（`GoodsReceipt`） |
+| 供應商確定缺貨 | 店長或老闆「結案」，必須填寫短收原因 |
+| 超收 | 每一項累計實收 ≤ 叫貨數量 ×（1 + 容差%）。容差預設 0%（不允許超收），超過就回 **422** |
+| 品質不符 | 只入庫合格的數量，不合格的當天退回供應商（退貨單列為後續功能） |
+| 建單與收貨為同一人 | 允許，但在收貨單上標記，供事後稽核（見第 2 節） |
+
+每次收貨都在**同一個資料庫交易**中完成：增加食材庫存、寫入庫存異動紀錄（類型＝進貨，並連到收貨單）、更新叫貨單的已收數量和狀態。
+
+### 3.4 商品管理
+
+商品分成兩種來源（`Product.Source`）：
+
+| 來源 | 誰建立 | 店長可以做什麼 |
+|---|---|---|
+| **總部商品** | 老闆替指定門市建立 | 調整門市售價、上下架；**不能改配方**，確保各店份量一致，食材成本才能跨店比較 |
+| **店限定商品** | 店長 | 完整管理，包含配方（例如配合在地活動推出的品項） |
+
+- **下架的商品不能出餐**（出餐 API 回 404），但仍保留在報表裡。
+- **已有出餐紀錄的商品不能刪除**（回 409），只能下架，避免報表資料斷掉。這和階段 1「配方使用中的食材不可刪除」是同一個原則。
+- 配方裡的食材必須屬於同一家門市。
+
+---
+
+## 4. 資料模型
+
+```mermaid
+erDiagram
+    Store ||--o{ Ingredient : "擁有"
+    Store ||--o{ Product : "擁有"
+    Store ||--o{ StoreApprovalPolicy : "設定"
+    Store ||--o{ PurchaseOrder : "叫貨"
+    Product ||--o{ RecipeItem : "配方"
+    Ingredient ||--o{ RecipeItem : "被使用"
+    PurchaseOrder ||--|{ PurchaseOrderLine : "包含"
+    Ingredient ||--o{ PurchaseOrderLine : "被叫貨"
+    PurchaseOrder ||--o{ GoodsReceipt : "分次收貨"
+    GoodsReceipt ||--|{ GoodsReceiptLine : "包含"
+    PurchaseOrderLine ||--o{ GoodsReceiptLine : "對應"
+    Ingredient ||--o{ StockLog : "異動"
+    Product ||--o{ ServeRecord : "出餐"
+```
+
+| 資料表 | 新增或變更 | 說明 |
+|---|---|---|
+| `Ingredient` | 加 `UnitCost` | 計算叫貨金額 |
+| `Product` | 加 `Source`、`IsActive` | 總部商品或店限定商品；上下架 |
+| `StoreApprovalPolicy` | 新增 | 核准規則，見 3.2 |
+| `PurchaseOrder` | 新增 | 狀態、核准層級與原因、套用的規則、建立者、核准者、各時間點、`RowVersion` |
+| `PurchaseOrderLine` | 新增 | 叫貨數量、累計實收數量、建單時的單價 |
+| `GoodsReceipt`、`GoodsReceiptLine` | 新增 | 每次收貨的人、時間、實收數量；是否與建單者為同一人 |
+| `StockLog` | 加 `Type`、`ReferenceId`；補上外鍵 | 區分出餐和進貨，並連到來源單據 |
+| `ServeRecord` | 新增 | 每次出餐的商品、份數、門市、時間 |
+
+所有時間都存 UTC，報表以**台灣時間（UTC+8）**切日。
+
+---
+
+## 5. API 一覽
+
+| 方法與路徑 | 用途 |
+|---|---|
+| `GET`、`POST /api/products`；`GET`、`PUT`、`DELETE /api/products/{id}` | 商品與配方管理（可修改的範圍依角色和商品來源決定） |
+| `PATCH /api/products/{id}/store-settings` | 店長調整門市售價、上下架 |
+| `GET`、`POST /api/stores/{storeId}/approval-policies`；`PUT`、`DELETE /api/stores/{storeId}/approval-policies/{id}` | 核准規則（老闆設定） |
+| `POST /api/purchase-orders` | 建立叫貨單；回應會包含核准層級與原因 |
+| `GET /api/purchase-orders?status=`、`GET /api/purchase-orders/{id}` | 查詢叫貨單（含每一項的收貨進度） |
+| `POST /api/purchase-orders/{id}/approve` | 核准 |
+| `POST /api/purchase-orders/{id}/cancel` | 取消 |
+| `POST /api/purchase-orders/{id}/receipts` | 收貨入庫（可以多次呼叫） |
+| `POST /api/purchase-orders/{id}/close` | 短收結案 |
+| `GET /api/reports/daily-serves?from=&to=` | 每日各商品出餐份數 |
+| `GET /api/reports/consumption?from=&to=` | 各食材消耗量 |
+| `GET /api/reports/low-stock` | 低於安全庫存的食材與建議叫貨量 |
+
+錯誤格式沿用 ProblemDetails（`application/problem+json`）：400 輸入錯誤、401 未登入、403 無權限、404 不存在或屬於他店、409 狀態衝突、422 違反業務規則。
+
+---
+
+## 6. 一致性與併發處理
+
+| 情境 | 風險 | 防護方式 |
+|---|---|---|
+| 店長連按兩次「收貨」，或兩人同時收貨 | 庫存加兩次 | 叫貨單 `RowVersion` 樂觀鎖，加上「累計實收不得超過上限」的檢查；後到的請求回 409 |
+| 一人核准、另一人同時取消 | 單據同時是核准又是取消 | 叫貨單 `RowVersion`，只有一方成功 |
+| 收貨和出餐同時修改同一項食材 | 庫存算錯 | 食材 `RowVersion`，沿用階段 1 出餐的「衝突時最多重試 3 次」機制 |
+| 收貨寫到一半失敗 | 庫存加了，但叫貨單沒更新 | 單次 `SaveChanges` 包在同一個交易內，全部成功或全部回滾 |
+
+---
+
+## 7. 設計決策與取捨
+
+| 決策 | 不採用的方案 | 理由 |
+|---|---|---|
+| 核准權限由資料（規則表）決定 | 寫死「只有老闆能核准」 | 連鎖規模下老闆會變成瓶頸；規則可以依門市、依活動期間調整 |
+| 超出規則就轉給老闆，而不是拒絕建單 | 超出就拒絕 | 拒絕只會讓店長拆單規避，反而失去控管 |
+| 建單時固定核准判斷和單價 | 核准時再即時計算 | 結果可以預期、可以稽核，不受事後改規則或漲價影響 |
+| 沒有設定規則時，一律要老闆核准 | 沒有規則就不限制 | 設定遺漏時應該更嚴格，不應該更寬鬆 |
+| 庫存上限把在途數量算進去 | 只看本次叫貨量 | 防止把大單拆成多張小單來規避上限 |
+| 總部商品的配方只有總部能改 | 店長全權管理商品 | 各店份量一致，食材成本才能跨店比較；店長仍可用店限定商品配合在地活動 |
+| 建單與收貨是同一人時，只標記不阻擋 | 一律禁止 | 小店人手不足，硬性禁止會讓流程卡住；留下紀錄就能事後稽核 |
+| 已收貨的單據只能結案，不能取消 | 允許取消並回沖庫存 | 回沖會和期間內的出餐互相影響，帳務複雜且容易出錯 |
+| 報表同時提供 EF Core 和 Dapper 寫法 | 只用一種 | 展示兩者的取捨：EF Core 型別安全、好維護；原生 SQL 能完全控制查詢，適合複雜報表 |
+
+---
+
+## 8. 與業界做法的對照
+
+設計時查閱了餐飲 POS、進銷存與 ERP 系統的文件，以及餐飲業內部控制的資料：
+
+| 設計 | 業界做法 | 本系統的取捨 |
+|---|---|---|
+| 總部定商品標準，店長在授權內調整 | Toast：總部建立品項，店長可以上下架既有品項，但不能新增品項。Square：總部可以開放分店改價格、加店限定品項。MarginEdge：配方要統一，各店份量才會一致 | 採用「總部商品＋店限定商品」，兼顧一致性和在地彈性 |
+| 庫存上限以安全庫存為基準 | 業界用「標準存量 − 現有庫存」計算建議叫貨量，超出時跳警告（HotSchedules） | 超出不只是警告，而是轉給老闆核准；並把在途數量算進去 |
+| 超收容差 % | Oracle 有超收容差設定，超過時可以選擇拒絕或警告，並能分層設定（叫貨單 > 品項 > 組織） | 第一版只做門市層級、超過就拒絕；品項層級列為後續 |
+| 分次收貨、結案是永久的 | Oracle：還會補貨時不要結案；結案後不能再收。Dynamics 365：結案時取消未到的在途數量 | 照做 |
+| 下單與收貨分開 | 內部控制的基本原則：下單、收貨、盤點不應該由同一人包辦；小型營運可以用紀錄和事後檢查作為補償 | 員工可以收貨；同一人時標記，不阻擋 |
+| 分店提出、分層核准，下單者不能改門檻 | Supy：多數連鎖採 2～3 層核准（店內、區經理、財務或老闆），門檻只在下單者無法修改時才有效 | 第一版做兩層（店長、老闆）；區經理列為後續 |
+| 員工看不到完整報表 | Toast、Lightspeed、Oracle Simphony：員工只看個人或班次報表，完整銷售報表限經理以上 | 員工只能看低庫存清單（營運資訊，不是財務資訊） |
+
+---
+
+## 9. 驗證策略
+
+**開發流程**：每條業務規則先寫成會失敗的測試，再實作讓它通過。每個 PR 合併前，全部測試都必須通過。
+
+**測試層級**：
+
+- **單元測試**：`ApprovalPolicyEvaluator` 的判斷邏輯，不需要資料庫，執行很快
+- **整合測試**：連到真正的 SQL Server 測試資料庫（`InventoryDb_Test`），用真實的 HTTP 請求驗證權限、狀態碼和交易
+- **手動驗證**：`InventoryApi.http` 收錄每支 API 的呼叫範例
+
+**主要測試情境**：
+
+| 類別 | 測試情境 |
+|---|---|
+| 狀態機 | 每一條合法轉換都成功；每一條不合法轉換都回 409 |
+| 商品 | 店長修改總部商品配方回 403；店長可以調整總部商品售價和上下架；店長可以新增店限定商品；下架商品無法出餐；有出餐紀錄的商品不能刪除 |
+| 核准規則 | 規則內由店長核准；超出金額上限或庫存上限轉給老闆；**在途數量會計入庫存上限**；活動期間套用活動規則；沒有規則就需要老闆；活動期間重疊時拒絕 |
+| 收貨 | 分兩次收齊後變成「已到齊」；部分到貨後結案；超出容差回 422；建單與收貨為同一人時有標記；**同時送出兩次收貨，只入庫一次** |
+| 權限 | 員工建單回 403；店長操作他店叫貨單回 404；店長核准超出規則的單回 403；店長修改核准規則回 403 |
+| 報表 | 數字正確；**台灣時間跨日邊界**（UTC 23:30 屬於台灣的隔天）；店長看不到他店資料 |
+| EF Core 與 Dapper | 同一批資料下，兩個版本的結果完全相同 |
+
+**測試數量**：從階段 1 的 18 個，預計增加到約 60 個。
+
+---
+
+## 10. 開發計畫與進度
+
+每一項都是一個獨立的 PR，可以分別審查與驗證。
+
+- [ ] **2-1** 商品與配方管理 API（總部商品、店限定商品、上下架）、食材單價
+- [ ] **2-2** 叫貨單：建立、查詢、取消、狀態機
+- [ ] **2-3** 核准規則：平常規則與活動規則，店長在規則內核准，超出轉給老闆
+- [ ] **2-4** 收貨入庫：分次收貨、短收結案、超收容差、併發防護
+- [ ] **2-5** 出餐紀錄與報表 API（EF Core）
+- [ ] **2-6** 同一支報表的 Dapper 版本與結果一致性測試
+- [ ] **2-7** 加入索引，比較前後的執行計畫（附邏輯讀取次數對照）
+
+---
+
+## 11. 已知限制與後續
+
+- **退貨單**：品質不符的品項目前只記錄「不入庫」，還沒有正式的退貨與供應商折讓流程
+- **收貨單價**：入庫時沿用叫貨單價，還沒有處理「發票價格和叫貨價格不同」的情況
+- **供應商**：目前沒有供應商資料表，叫貨單不區分供應商，也沒有「核可供應商」清單
+- **主菜單派發**：總部商品目前要逐店建立，還不能一次派發到多家門市
+- **多層核准**：目前只有店長、老闆兩層，還沒有區經理
+- **品項層級的超收容差**：目前只有門市層級
+- **盲收**：收貨畫面隱藏叫貨數量，讓清點更確實（業界的驗收做法之一）
+- **自動建議叫貨**：低於安全庫存時自動產生叫貨單草稿
+- **通知**：低庫存和待核准的通知，列在階段 4（SignalR 即時推播）
+
+---
+
+## 參考資料
+
+**收貨與結案**
+
+- [Oracle Hospitality Inventory Management：Receiving](https://docs.oracle.com/en/industries/food-beverage/back-office/invug/c_receiving.htm)：分次收貨、從叫貨單建立收貨單
+- [Oracle：Close Purchase Order](https://docs.oracle.com/cd/E80526_01/doc.91/e86244/c_receiving_close_po.htm)：結案是永久的；還會補貨時不要結案
+- [Restaurant365：Purchasing & Receiving Best Practices](https://restaurant365.com/resources/restaurant-purchasing-receiving-best-practices)：驗收時就檢查品質，不合格的當天退回
+- [Microsoft Dynamics 365：Closing purchase order lines during receiving](https://docs.microsoft.com/dynamics365-release-plan/2020wave2/commerce/dynamics365-commerce/support-closing-lines-purchase-orders-during-receiving-pos)：結案時一併取消未到的在途數量
+- [Oracle Cloud SCM：General Receiving Parameter Options](https://docs.oracle.com/en/cloud/saas/supply-chain-and-manufacturing/24c/faims/general-receiving-parameter-options.html)：超收容差 % 與超過時的處理方式
+- [Oracle E-Business Suite：Purchase Order Receiving Controls](https://docs.oracle.com/cd/A60725_05/html/comnls/us/po/tporcvr.htm)：收貨控制的分層設定
+
+**商品與菜單管理**
+
+- [Toast：Local Menu Edit Permissions](https://support.toasttab.com/en/article/Local-Menu-Edit-Permissions-for-Master-Menu-Management)：總部主菜單與門市的編輯權限
+- [Square：Manage menus across franchises](https://squareup.com/help/us/en/article/8198-manage-menus-across-franchises-with-the-menu-settings-page)：開放分店改價格、加店限定品項
+- [MarginEdge：Franchise recipe costs](https://www.marginedge.com/blog/everything-you-need-to-know-about-franchise-recipe-costs)：配方統一與跨店成本
+
+**叫貨與核准**
+
+- [HotSchedules：Par Level Ordering](https://help.hotschedules.com/hc/en-us/articles/360055939952-Inventory-Restaurants-Par-Level-Ordering)：依標準存量計算建議叫貨量
+- [Toast：Par inventory](https://pos.toasttab.com/blog/on-the-line/par-inventory)：標準存量的計算方式
+- [Supy：Multi-level purchase order approval](https://supy.io/blog/learn-multi-level-purchase-order-approval-restaurant-groups)：連鎖餐飲的分層核准
+- [Supy：Spending controls for multi-site restaurants](https://supy.io/blog/learn-restaurant-spending-controls-procurement-approval-multi-site)：下單者不能修改核准門檻
+
+**內部控制與權限**
+
+- [Plante Moran：Internal controls checklist for restaurants](https://plantemoran.com/explore-our-thinking/insight/2024/10/internal-controls-checklist-7-strategies-for-restaurants)：下單與收貨分開
+- [Chron：Internal control in restaurants](https://smallbusiness.chron.com/internal-control-restaurants-74765.html)：叫貨、收貨、盤點不由同一人包辦
+- [Toast：Access Permissions Reference](https://support.toasttab.com/en/article/Access-Permissions-Reference)：員工與經理的報表權限
+- [Restaurant365：User Permissions](https://docs.restaurant365.com/docs/user-permissions-permission-reference)：後台角色權限
