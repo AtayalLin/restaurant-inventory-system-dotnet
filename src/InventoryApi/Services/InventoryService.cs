@@ -19,7 +19,11 @@ public class InventoryService(AppDbContext db)
     private const int MaxRetries = 3;   // 樂觀鎖衝突時最多重試次數
 
     /// <summary>出餐：依配方扣除所有食材；任一不足則整筆不扣</summary>
-    public async Task<ServeResult> ServeAsync(int productId, int quantity)
+    /// <param name="storeId">
+    /// 可出餐的門市範圍：null＝不限（老闆），數字＝只能出該門市的商品。
+    /// 刻意設為必填參數而非預設 null，呼叫端必須明確決定權限範圍，不會因為漏傳而變成「不限門市」。
+    /// </param>
+    public async Task<ServeResult> ServeAsync(int productId, int quantity, int? storeId)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -27,8 +31,9 @@ public class InventoryService(AppDbContext db)
             var product = await db.Products
                 .Include(p => p.Recipe)
                 .ThenInclude(r => r.Ingredient)
-                .FirstOrDefaultAsync(p => p.Id == productId);
+                .FirstOrDefaultAsync(p => p.Id == productId && (storeId == null || p.StoreId == storeId));
 
+            // 商品不存在，或屬於其他門市：都回傳「找不到」，不透露其他門市有哪些商品
             if (product is null)
                 return new ServeResult(ServeStatus.ProductNotFound);
 

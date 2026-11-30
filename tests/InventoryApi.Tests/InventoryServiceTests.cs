@@ -8,8 +8,11 @@ namespace InventoryApi.Tests;
 /// <summary>
 /// 出餐扣庫存的整合測試，連到真正的 SQL Server（測試資料庫）。
 /// 種子資料：商品 1「高麗菜炒肉飯」每份用 高麗菜(Id=1) 150g、豬肉片(Id=2) 100g、白飯(Id=3) 250g
+/// 這裡直接呼叫 Service，storeId 傳 null（不限門市），專注驗證扣庫存邏輯；
+/// 門市權限由 AuthorizationTests 透過 HTTP 驗證。
 /// </summary>
-public class InventoryServiceTests(DatabaseFixture fx) : IClassFixture<DatabaseFixture>
+[Collection(DatabaseCollection.Name)]
+public class InventoryServiceTests(DatabaseFixture fx)
 {
     [Fact]
     public async Task 庫存足夠_扣除所有食材並寫入異動紀錄()
@@ -17,7 +20,7 @@ public class InventoryServiceTests(DatabaseFixture fx) : IClassFixture<DatabaseF
         await ResetAsync(cabbage: 5000, pork: 3000, rice: 8000);
 
         await using var db = fx.CreateContext();
-        var result = await new InventoryService(db).ServeAsync(productId: 1, quantity: 2);
+        var result = await new InventoryService(db).ServeAsync(productId: 1, quantity: 2, storeId: null);
 
         Assert.Equal(ServeStatus.Success, result.Status);
 
@@ -34,7 +37,7 @@ public class InventoryServiceTests(DatabaseFixture fx) : IClassFixture<DatabaseF
         await ResetAsync(cabbage: 100, pork: 50, rice: 8000);   // 高麗菜、豬肉片不夠出 2 份
 
         await using var db = fx.CreateContext();
-        var result = await new InventoryService(db).ServeAsync(productId: 1, quantity: 2);
+        var result = await new InventoryService(db).ServeAsync(productId: 1, quantity: 2, storeId: null);
 
         Assert.Equal(ServeStatus.InsufficientStock, result.Status);
         Assert.Equal(2, result.Shortages!.Count);
@@ -53,7 +56,7 @@ public class InventoryServiceTests(DatabaseFixture fx) : IClassFixture<DatabaseF
     public async Task 商品不存在_回傳ProductNotFound()
     {
         await using var db = fx.CreateContext();
-        var result = await new InventoryService(db).ServeAsync(productId: 999, quantity: 1);
+        var result = await new InventoryService(db).ServeAsync(productId: 999, quantity: 1, storeId: null);
 
         Assert.Equal(ServeStatus.ProductNotFound, result.Status);
     }
@@ -96,7 +99,7 @@ public class InventoryServiceTests(DatabaseFixture fx) : IClassFixture<DatabaseF
     private async Task<ServeResult> ServeWithNewContextAsync(int quantity)
     {
         await using var db = fx.CreateContext();
-        return await new InventoryService(db).ServeAsync(productId: 1, quantity);
+        return await new InventoryService(db).ServeAsync(productId: 1, quantity, storeId: null);
     }
 
     /// <summary>重設三種食材的庫存，並清空異動紀錄，讓每個測試從相同狀態開始</summary>
