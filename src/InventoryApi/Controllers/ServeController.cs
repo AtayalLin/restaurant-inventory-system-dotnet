@@ -1,18 +1,22 @@
+using InventoryApi.Auth;
 using InventoryApi.Dtos;
 using InventoryApi.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace InventoryApi.Controllers;
 
-/// <summary>出餐 API：POST /api/products/{id}/serve</summary>
+/// <summary>出餐 API：POST /api/products/{id}/serve。三種角色都可出餐，但只能出自己門市的商品</summary>
 [ApiController]
 [Route("api/products")]
+[Authorize(Roles = Roles.Owner + "," + Roles.Manager + "," + Roles.Staff)]
 public class ServeController(InventoryService inventory) : ControllerBase
 {
     [HttpPost("{id:int}/serve")]
     public async Task<IActionResult> Serve(int id, ServeRequest req)
     {
-        var result = await inventory.ServeAsync(id, req.Quantity);
+        // 門市範圍從 Token 取得；別家門市的商品會得到 ProductNotFound → 404
+        var result = await inventory.ServeAsync(id, req.Quantity, User.GetStoreScope());
 
         if (result.Status == ServeStatus.ProductNotFound)
             return NotFound();

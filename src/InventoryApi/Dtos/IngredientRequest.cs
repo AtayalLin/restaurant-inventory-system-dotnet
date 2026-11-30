@@ -24,6 +24,9 @@ public class IngredientRequest
     // 修改時必填：前端讀取資料時拿到的版本號，送回來給樂觀鎖比對
     public byte[]? RowVersion { get; set; }
 
+    // 只有老闆新增食材時使用（指定門市）；店長送來的值會被忽略，一律以 Token 的門市為準
+    public int? StoreId { get; set; }
+
     /// <summary>把請求內容寫進 Entity（新增與修改共用）</summary>
     public void ApplyTo(Ingredient entity)
     {

@@ -1,60 +1,110 @@
 @host = http://localhost:5245
 
-### 1. 列出全部食材（應看到 3 筆種子資料）
+# 使用方式（VS Code REST Client）：
+# 先執行「登入」請求，Token 會自動存進變數，後面的請求就會帶上 Authorization 標頭。
+# 示範帳號密碼皆為 Demo@1234：boss（老闆）、manager1（總店店長）、staff1（總店員工）、manager2（左營店店長）
+
+### ==================== 登入 ====================
+
+### 0-1. 以總店店長登入（應回 200 與 accessToken）
+# @name login
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{ "username": "manager1", "password": "Demo@1234" }
+
+###
+@token = {{login.response.body.accessToken}}
+
+### 0-2. 查看目前身分（應看到 role=Manager、storeId=1）
+GET {{host}}/api/auth/me
+Authorization: Bearer {{token}}
+
+### 0-3. 未帶 Token（應回 401）
 GET {{host}}/api/ingredients
+
+### 0-4. 密碼錯誤（應回 401「帳號或密碼錯誤」）
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{ "username": "manager1", "password": "wrong" }
+
+### ==================== 食材 ====================
+
+### 1. 列出食材（店長只會看到自己門市的資料）
+GET {{host}}/api/ingredients
+Authorization: Bearer {{token}}
 
 ### 2. 查詢單一食材
 GET {{host}}/api/ingredients/1
+Authorization: Bearer {{token}}
 
-### 3. 新增食材（應回 201）
+### 2-1. 查詢左營店的食材（總店店長應回 404）
+GET {{host}}/api/ingredients/101
+Authorization: Bearer {{token}}
+
+### 3. 新增食材（應回 201；即使帶 storeId: 2，也會寫入店長自己的門市）
 POST {{host}}/api/ingredients
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
-{ "name": "雞蛋", "unit": "顆", "stock": 100, "safetyStock": 30, "minOrderQty": 60 }
+{ "name": "青蔥", "unit": "g", "stock": 500, "safetyStock": 100, "minOrderQty": 300, "storeId": 2 }
 
 ### 4. 驗證失敗：名稱空白、庫存負數（應回 400，並列出錯誤欄位）
 POST {{host}}/api/ingredients
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "name": "", "unit": "顆", "stock": -5, "safetyStock": 0, "minOrderQty": 0 }
 
 ### 5. 名稱重複（應回 409）
 POST {{host}}/api/ingredients
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "name": "高麗菜", "unit": "g", "stock": 10, "safetyStock": 0, "minOrderQty": 0 }
 
 ### 6. 修改食材：先執行第 2 個請求，把回傳的 rowVersion 貼到下面
 PUT {{host}}/api/ingredients/1
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "name": "高麗菜", "unit": "g", "stock": 4700, "safetyStock": 1000, "minOrderQty": 3000, "rowVersion": "AAAAAAAAB9U=" }
+
 ### 7. 刪除被配方使用的食材（應回 409）
 DELETE {{host}}/api/ingredients/1
+Authorization: Bearer {{token}}
+
+### ==================== 出餐 ====================
 
 ### 8. 出餐 2 份高麗菜炒肉飯（應回 200）
 POST {{host}}/api/products/1/serve
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "quantity": 2 }
 
-### 9. 確認庫存已扣除：高麗菜 4700→4400、豬肉片 3000→2800、白飯 8000→7500
+### 9. 確認庫存已扣除
 GET {{host}}/api/ingredients
+Authorization: Bearer {{token}}
 
-### 10. 出餐 100 份（應回 422，並列出 3 項不足）
+### 10. 出餐 100 份（應回 422，並列出不足項目）
 POST {{host}}/api/products/1/serve
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "quantity": 100 }
 
 ### 11. 份數為 0（應回 400）
 POST {{host}}/api/products/1/serve
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "quantity": 0 }
 
-### 12. 不存在的商品（應回 404）
-POST {{host}}/api/products/999/serve
+### 12. 出餐左營店的商品（總店店長應回 404）
+POST {{host}}/api/products/101/serve
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "quantity": 1 }
