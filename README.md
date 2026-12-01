@@ -7,7 +7,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
-![xUnit](https://img.shields.io/badge/tests-xUnit%20102%20passed-success)
+![xUnit](https://img.shields.io/badge/tests-152%20passed%20(xUnit%20%2B%20Playwright)-success)
 
 ## 功能
 
@@ -27,10 +27,15 @@
 | `DELETE /api/products/{id}` | 刪除商品（已有出餐紀錄則拒絕，請改為下架） | ✅ | 只限店限定商品 | ❌ 403 |
 | `POST /api/products/{id}/serve` | **出餐：依配方整筆扣庫存**（已下架的商品回 404） | ✅ | 自己門市 | 自己門市 |
 | `GET /api/purchase-orders?status=&take=`、`GET /{id}` | 列出／查詢叫貨單（新的在前，預設 50 筆） | 全部門市 | 自己門市 | 自己門市，**看不到金額** |
-| `POST /api/purchase-orders` | 建立叫貨單（強制最低訂購量的食材低於最低量回 400） | ❌ 403 | 自己門市 | ❌ 403 |
-| `PUT /api/purchase-orders/{id}` | 修改叫貨單（需帶 `rowVersion`；已核准的單會退回待核准） | ❌ 403 | 自己門市 | ❌ 403 |
-| `POST /api/purchase-orders/{id}/approve` | **核准（需帶檢視時的 `rowVersion`）** | ✅ | ❌ 403（PR 2-3 開放） | ❌ 403 |
+| `POST /api/purchase-orders` | 建立叫貨單（強制最低訂購量的食材低於最低量回 400；**同時判斷核准層級**） | 需指定門市，**直接核准**（系統設定可關閉） | 自己門市 | ❌ 403 |
+| `PUT /api/purchase-orders/{id}` | 修改叫貨單（需帶 `rowVersion`；已核准的單會退回待核准，並重新判斷核准層級） | 修改後直接核准 | 自己門市 | ❌ 403 |
+| `POST /api/purchase-orders/{id}/approve` | **核准（需帶檢視時的 `rowVersion`）** | ✅ | **核准規則內的單** | ❌ 403 |
 | `POST /api/purchase-orders/{id}/cancel` | 取消（原因選填） | ✅ | 自己門市 | ❌ 403 |
+| `GET /api/approval-policies` | 列出核准規則 | 全部門市 | 自己門市（只能看） | ❌ 403 |
+| `POST /api/approval-policies` | 新增核准規則（**一次套用多家門市**；活動期間不可重疊） | ✅ | ❌ 403 | ❌ 403 |
+| `PUT /api/approval-policies/{id}` | 修改核准規則（需帶 `rowVersion`，所有欄位必填） | ✅ | ❌ 403 | ❌ 403 |
+| `DELETE /api/approval-policies/{id}` | 刪除核准規則（軟刪除；需帶 `If-Match` 標頭，沒帶回 428） | ✅ | ❌ 403 | ❌ 403 |
+| `GET /api/settings`、`PUT /api/settings` | 系統設定（老闆可否建單） | 查看、修改 | 查看 | 查看 |
 
 除了登入以外，所有 API 都需要在標頭帶上 `Authorization: Bearer {token}`。
 
@@ -125,6 +130,17 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 - 狀態轉換規則集中在 `PurchaseOrder` 類別，**18 個單元測試**涵蓋每一條允許與不允許的轉換，不需要資料庫
 - 所有從資料庫讀出的時間都標成 UTC，API 輸出的時間帶「Z」，前端才不會差 8 小時
 
+### 9. 核准規則：老闆只處理例外
+
+參考 Restaurant365、Precoro、NetSuite 的金額門檻，以及 Coupa、SAP Ariba 的拆單偵測：
+
+- 老闆替每家門市設定**單張金額上限**與**每週累計上限**，店長在規則內自己核准，超出的轉給老闆，並寫下看得懂的理由（例如「金額 600 元超過單張上限 500 元」）
+- **防拆單**：把大單拆成幾張小單，本週累計（含待核准的單、以送出時間計算）超過上限時一樣要老闆核准
+- **活動規則**一次套用多家門市，活動期間優先於平常規則；同一家門市的活動期間不能重疊
+- **大型連鎖與小餐廳都能用**：系統設定「老闆可以建單」預設開啟，單店老闆自己叫貨時建立後直接核准；連鎖總部可以關閉
+- **同時送出的單要排隊**：「本週累計」沒有資料庫約束能表達，所以用 SQL Server 的應用程式鎖（`sp_getapplock`）讓同一家門市的判斷依序執行，不同門市互不影響；等超過 10 秒回 503 並說明原因
+- 規則採**軟刪除**，叫貨單仍指向當時套用的規則，稽核時查得到
+
 ## 開發中：階段 2 叫貨、進貨與報表
 
 補上「叫貨 → 核准 → 收貨入庫 → 報表」的完整流程：老闆（總部）替各分店設定核准規則，店長在規則內自行核准；支援分次到貨、短收結案、超收容差；權限與流程都對照過 Toast、Oracle、Restaurant365 等系統的做法。
@@ -133,8 +149,8 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 |---|---|---|
 | 2-1 | 商品與配方管理、食材單價、出餐紀錄（[PR 說明](docs/pull-requests/2-1-product-management.md)） | ✅ 完成 |
 | 2-2 | 叫貨單：建立、修改、核准、取消、狀態機、最低訂購量（[PR 說明](docs/pull-requests/2-2-purchase-orders.md)） | ✅ 完成 |
-| 2-3 | 核准規則：金額上限、活動規則一次套用多家門市；店長在規則內自行核准，超出轉給老闆 | 下一步 |
-| 2-3b | 庫存標準量：店長維護最大庫存量與活動期間、修改紀錄 | 規劃中 |
+| 2-3 | 核准規則：金額上限、防拆單、活動規則一次套用多家門市；店長在規則內自行核准，超出轉給老闆；Playwright E2E（[PR 說明](docs/pull-requests/2-3-approval-policies.md)） | ✅ 完成 |
+| 2-3b | 庫存標準量：店長維護最大庫存量與活動期間、修改紀錄 | 下一步 |
 | 2-4～2-7 | 收貨入庫、報表、Dapper 對照、索引優化 | 規劃中 |
 
 **設計原則**：同一套系統要讓大型連鎖與中小型餐廳都能使用、可依需求調整，每條業務規則都先參考業界做法（見設計文件「設計原則」一節）。
@@ -158,7 +174,10 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ## 測試
 
-102 個 xUnit 測試：84 個整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除），18 個狀態轉換的單元測試不需要資料庫。
+152 個測試：
+
+- **147 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換與核准判斷的 38 個單元測試不需要資料庫
+- **5 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程
 
 **出餐扣庫存**（5 個，直接呼叫 Service）：
 
@@ -202,12 +221,25 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 總部管理的食材 | 店長不能改名、改最低訂購量、刪除；店長自己建的食材可以完整管理；沒帶最低訂購量時保留原值 |
 | 其他 | 回應的時間帶 UTC 標記；取消可以不帶 body；列表有筆數上限 |
 
+**核准規則**（20 個判斷規則的單元測試、21 個 HTTP 整合測試、3 個門市鎖測試）：
+
+| 類別 | 驗證 |
+|---|---|
+| 判斷規則 | 活動規則優先於平常規則；單張與每週上限（含剛好等於上限）；單價 0 與沒有規則時需要老闆；理由文字的金額與日期格式固定，不受伺服器文化設定影響 |
+| 規則管理 | 一次套用多家門市（全部成功或全部失敗）；活動期間重疊、平常規則重複回 409；店長與員工不能修改；刪除沒帶 `If-Match` 回 428、帶舊版本回 409 |
+| 防拆單 | 拆成多張小單超過每週上限時轉給老闆；**上週建立、本週改大的單算進本週**（固定時間的 `TimeProvider`） |
+| 同時送出 | **兩張單同時送出，只有一張在上限內**；同時建立重疊的活動規則只有一條成功（真的同時送出、重複 5 輪） |
+| 系統設定 | 預設老闆可以建單並直接核准；關閉後回 403；只有老闆能修改 |
+
+**端對端測試**（5 個，Playwright）：單店小餐廳老闆直接叫貨；連鎖門市店長在規則內自行核准、超過上限轉給老闆；商品出餐與下架；員工看不到金額；未登入回 401。
+
 **競態條件**（15 個，以 `SaveChangesInterceptor` 讓競態必定發生）：出餐時商品被刪除、同時建立同名商品、刪除時剛好有人出餐、核准時叫貨單剛好被取消、修改叫貨單時剛好被核准等，皆回傳正確的 404／409／400，**不會出現 500**。
 
-為了確認測試真的擋得住錯誤，曾刻意移除門市過濾、角色限制、商品樂觀鎖的強制更新、叫貨單的例外攔截等程式碼，對應的測試皆會失敗。
+為了確認測試真的擋得住錯誤，曾刻意移除門市過濾、角色限制、商品樂觀鎖的強制更新、叫貨單的例外攔截、門市鎖等程式碼，對應的測試皆會失敗。
 
 ```bash
-dotnet test
+docker compose up -d   # 整合測試與 E2E 都需要 SQL Server
+dotnet test            # 一次執行全部 152 個測試
 ```
 
 ## 本機執行
@@ -245,14 +277,16 @@ dotnet run --project src/InventoryApi
 src/InventoryApi/
 ├─ Auth/          JWT 設定、Token 簽發、角色常數、從 Token 取得門市範圍
 ├─ Controllers/   AuthController（登入）、IngredientsController、ProductsController、PurchaseOrdersController、
+│                 ApprovalPoliciesController（核准規則）、SettingsController（系統設定）、
 │                 ServeController（出餐）、ApiControllerBase（共用：把 Service 結果轉成 HTTP 回應）
 ├─ Services/      InventoryService（出餐扣庫存）、ProductService（商品與配方）、PurchaseOrderService（叫貨單）、
-│                 ServiceResult（共用的業務結果型別）
+│                 ApprovalPolicyService（核准規則管理）、ApprovalPolicyEvaluator（核准層級判斷，純邏輯）、
+│                 TaipeiCalendar（台灣時間的週界）、ServiceResult（共用的業務結果型別）
 ├─ Models/        Store、AppUser、Ingredient、Product、RecipeItem、StockLog、ServeRecord、
-│                 PurchaseOrder（含狀態轉換規則）、PurchaseOrderLine
+│                 PurchaseOrder（含狀態轉換規則）、PurchaseOrderLine、StoreApprovalPolicy、SystemSetting
 ├─ Dtos/          請求與回應 DTO、欄位驗證（含小數位數驗證 DecimalPlacesAttribute）
 ├─ Data/          AppDbContext（關聯、約束名稱、種子資料）、DbErrors（辨識約束違反）、
-│                 UtcDateTimeConverter（讀出的時間一律標成 UTC）
+│                 UtcDateTimeConverter（讀出的時間一律標成 UTC）、StoreLock（門市層級的應用程式鎖）
 └─ Migrations/    EF Core 資料庫遷移
 tests/InventoryApi.Tests/
 ├─ DatabaseFixture.cs          測試資料庫的建立與清除（所有測試共用、依序執行）
@@ -263,7 +297,14 @@ tests/InventoryApi.Tests/
 ├─ PurchaseOrderTests.cs       叫貨單的整合測試
 ├─ PurchaseOrderStateTests.cs  叫貨單狀態轉換的單元測試（不需要資料庫）
 ├─ PurchaseOrderServiceTests.cs 需要控制時間的叫貨單測試（固定時間的 TimeProvider）
-└─ RaceConditionTests.cs       「先檢查、再寫入」之間被搶先的競態測試
+├─ RaceConditionTests.cs       「先檢查、再寫入」之間被搶先的競態測試
+├─ ApprovalPolicyEvaluatorTests.cs 核准層級判斷的單元測試（不需要資料庫）
+├─ ApprovalPolicyTests.cs      核准規則、防拆單、系統設定的整合測試（含同時送出的併發測試）
+├─ StoreLockTests.cs           門市鎖的逾時、隔離與釋放
+└─ TestStores.cs、WeekBoundary.cs 建立獨立測試門市；避開週界的輔助工具
+tests/InventoryApi.E2E/
+├─ ApiServerFixture.cs         把 API 當成獨立程式啟動（真實埠號、InventoryDb_E2E 資料庫）
+└─ BusinessFlowTests.cs        Playwright 端對端測試：5 個業務情境
 docs/
 ├─ phase2-purchasing-design.md 階段 2 設計文件
 └─ pull-requests/              各 PR 的說明（背景、設計決策、驗證方式、Code Review 紀錄）
