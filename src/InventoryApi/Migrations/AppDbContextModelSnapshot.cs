@@ -104,6 +104,9 @@ namespace InventoryApi.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<bool>("EnforceMinOrderQty")
+                        .HasColumnType("bit");
+
                     b.Property<decimal>("MinOrderQty")
                         .HasPrecision(10, 2)
                         .HasColumnType("decimal(10,2)");
@@ -151,6 +154,7 @@ namespace InventoryApi.Migrations
                         new
                         {
                             Id = 1,
+                            EnforceMinOrderQty = false,
                             MinOrderQty = 3000m,
                             Name = "高麗菜",
                             SafetyStock = 1000m,
@@ -162,6 +166,7 @@ namespace InventoryApi.Migrations
                         new
                         {
                             Id = 2,
+                            EnforceMinOrderQty = false,
                             MinOrderQty = 2000m,
                             Name = "豬肉片",
                             SafetyStock = 800m,
@@ -173,6 +178,7 @@ namespace InventoryApi.Migrations
                         new
                         {
                             Id = 3,
+                            EnforceMinOrderQty = false,
                             MinOrderQty = 5000m,
                             Name = "白飯",
                             SafetyStock = 2000m,
@@ -184,6 +190,7 @@ namespace InventoryApi.Migrations
                         new
                         {
                             Id = 101,
+                            EnforceMinOrderQty = false,
                             MinOrderQty = 100m,
                             Name = "雞蛋",
                             SafetyStock = 50m,
@@ -257,6 +264,120 @@ namespace InventoryApi.Migrations
                             Price = 20m,
                             Source = "Headquarters",
                             StoreId = 2
+                        });
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.PurchaseOrder", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("ApprovedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ApprovedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CancelReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CancelledByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CreatedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int>("StoreId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UpdatedByUserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApprovedByUserId");
+
+                    b.HasIndex("CancelledByUserId");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("UpdatedByUserId");
+
+                    b.HasIndex("StoreId", "Status");
+
+                    b.ToTable("PurchaseOrders", t =>
+                        {
+                            t.HasCheckConstraint("CK_PurchaseOrders_Status", "[Status] IN ('Pending', 'Approved', 'PartiallyReceived', 'Received', 'Closed', 'Cancelled')");
+                        });
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.PurchaseOrderLine", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("IngredientId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("OrderedQty")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<int>("PurchaseOrderId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("ReceivedQty")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<decimal>("UnitCost")
+                        .HasPrecision(10, 4)
+                        .HasColumnType("decimal(10,4)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IngredientId");
+
+                    b.HasIndex("PurchaseOrderId", "IngredientId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_PurchaseOrderLines_PurchaseOrderId_IngredientId");
+
+                    b.ToTable("PurchaseOrderLines", t =>
+                        {
+                            t.HasCheckConstraint("CK_PurchaseOrderLines_OrderedQty", "[OrderedQty] > 0");
+
+                            t.HasCheckConstraint("CK_PurchaseOrderLines_ReceivedQty", "[ReceivedQty] >= 0");
                         });
                 });
 
@@ -432,6 +553,62 @@ namespace InventoryApi.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("InventoryApi.Models.PurchaseOrder", b =>
+                {
+                    b.HasOne("InventoryApi.Models.AppUser", "ApprovedBy")
+                        .WithMany()
+                        .HasForeignKey("ApprovedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("InventoryApi.Models.AppUser", "CancelledBy")
+                        .WithMany()
+                        .HasForeignKey("CancelledByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("InventoryApi.Models.AppUser", "CreatedBy")
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("InventoryApi.Models.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("InventoryApi.Models.AppUser", "UpdatedBy")
+                        .WithMany()
+                        .HasForeignKey("UpdatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("ApprovedBy");
+
+                    b.Navigation("CancelledBy");
+
+                    b.Navigation("CreatedBy");
+
+                    b.Navigation("UpdatedBy");
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.PurchaseOrderLine", b =>
+                {
+                    b.HasOne("InventoryApi.Models.Ingredient", "Ingredient")
+                        .WithMany()
+                        .HasForeignKey("IngredientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_PurchaseOrderLines_Ingredients_IngredientId");
+
+                    b.HasOne("InventoryApi.Models.PurchaseOrder", null)
+                        .WithMany("Lines")
+                        .HasForeignKey("PurchaseOrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Ingredient");
+                });
+
             modelBuilder.Entity("InventoryApi.Models.RecipeItem", b =>
                 {
                     b.HasOne("InventoryApi.Models.Ingredient", "Ingredient")
@@ -470,6 +647,11 @@ namespace InventoryApi.Migrations
             modelBuilder.Entity("InventoryApi.Models.Product", b =>
                 {
                     b.Navigation("Recipe");
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.PurchaseOrder", b =>
+                {
+                    b.Navigation("Lines");
                 });
 #pragma warning restore 612, 618
         }

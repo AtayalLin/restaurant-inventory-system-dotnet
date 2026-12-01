@@ -78,9 +78,13 @@ Content-Type: application/json
 
 { "name": "高麗菜", "unit": "g", "stock": 4700, "safetyStock": 1000, "minOrderQty": 3000, "rowVersion": "AAAAAAAAB9U=" }
 
-### 7. 刪除被配方使用的食材（應回 409）
+### 7. 店長刪除總部設定過單價的食材（應回 403：否則可以「刪掉再同名重建」，繞過總部的單價與最低訂購量）
 DELETE {{host}}/api/ingredients/1
 Authorization: Bearer {{token}}
+
+### 7-1. 老闆刪除被配方使用的食材（應回 409；請先執行 13-0 以老闆登入）
+DELETE {{host}}/api/ingredients/1
+Authorization: Bearer {{bossToken}}
 
 ### ==================== 出餐 ====================
 
@@ -205,3 +209,65 @@ Authorization: Bearer {{bossToken}}
 ### 21. 刪除沒有出餐紀錄的店限定商品（應回 204）
 DELETE {{host}}/api/products/{{storeProductId}}
 Authorization: Bearer {{token}}
+
+### ==================== 叫貨單（PR 2-2） ====================
+# 規則：店長建單與修改；這個 PR 只有老闆能核准（需帶 rowVersion）；待核准、已核准都可以取消
+# 請依序執行：22 → 23 → 24 → 25 → 26
+
+### 22. 店長建立叫貨單（應回 201，status = Pending，總金額 710）
+# @name po
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "note": "週末備貨", "lines": [ { "ingredientId": 1, "quantity": 3000 }, { "ingredientId": 2, "quantity": 2000 } ] }
+
+###
+@poId = {{po.response.body.id}}
+
+### 22-1. 低於最低訂購量（高麗菜最低 3000g、只提醒）：應回 201，warnings 會列出提醒
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 1, "quantity": 1000 } ] }
+
+### 22-2. 老闆建立叫貨單（應回 403：老闆是總部，只定規則與核准，不參與日常採購）
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 1, "quantity": 3000 } ] }
+
+### 23. 店長修改數量（應回 200；版本號會改變）
+# @name poUpdated
+PUT {{host}}/api/purchase-orders/{{poId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 1, "quantity": 4000 } ], "rowVersion": "{{po.response.body.rowVersion}}" }
+
+### 24. 老闆用「修改前」的版本核准（應回 409：老闆不會核准到自己沒看過的內容）
+POST {{host}}/api/purchase-orders/{{poId}}/approve
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "rowVersion": "{{po.response.body.rowVersion}}" }
+
+### 25. 老闆用最新版本核准（應回 200，status = Approved）
+POST {{host}}/api/purchase-orders/{{poId}}/approve
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "rowVersion": "{{poUpdated.response.body.rowVersion}}" }
+
+### 25-1. 列出待核准的叫貨單（老闆看得到所有門市）
+GET {{host}}/api/purchase-orders?status=Pending
+Authorization: Bearer {{bossToken}}
+
+### 26. 取消叫貨單（應回 200，status = Cancelled；再執行一次會回 409）
+POST {{host}}/api/purchase-orders/{{poId}}/cancel
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "reason": "供應商缺貨" }

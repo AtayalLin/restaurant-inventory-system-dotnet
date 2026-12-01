@@ -15,6 +15,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public const string FkRecipeItemProduct = "FK_RecipeItems_Products_ProductId";
     public const string UxIngredientStoreName = "IX_Ingredients_StoreId_Name";
     public const string UxRecipeItemProductIngredient = "IX_RecipeItems_ProductId_IngredientId";
+    public const string FkPurchaseOrderLineIngredient = "FK_PurchaseOrderLines_Ingredients_IngredientId";
+    public const string UxPurchaseOrderLineIngredient = "IX_PurchaseOrderLines_PurchaseOrderId_IngredientId";
 
     public DbSet<Store> Stores => Set<Store>();
     public DbSet<AppUser> Users => Set<AppUser>();
@@ -23,6 +25,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<RecipeItem> RecipeItems => Set<RecipeItem>();
     public DbSet<StockLog> StockLogs => Set<StockLog>();
     public DbSet<ServeRecord> ServeRecords => Set<ServeRecord>();
+    public DbSet<PurchaseOrder> PurchaseOrders => Set<PurchaseOrder>();
+    public DbSet<PurchaseOrderLine> PurchaseOrderLines => Set<PurchaseOrderLine>();
+
+    /// <summary>全域慣例：所有 DateTime（含 DateTime?）欄位一律以 UTC 讀寫，API 輸出的時間才會帶「Z」</summary>
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -51,6 +61,48 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             record.HasOne<Product>().WithMany().HasForeignKey(r => r.ProductId).OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName(FkServeRecordProduct);
             record.HasOne<Store>().WithMany().HasForeignKey(r => r.StoreId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // ---------- 叫貨單（PR 2-2） ----------
+
+        modelBuilder.Entity<PurchaseOrder>(order =>
+        {
+            order.Property(o => o.Status).HasConversion<string>().HasMaxLength(20);
+
+            // 資料庫層再擋一次：狀態只能是列舉中的值（由列舉自動產生，新增狀態時不會漏改）
+            var statuses = string.Join(", ", Enum.GetNames<PurchaseOrderStatus>().Select(s => $"'{s}'"));
+            order.ToTable(t => t.HasCheckConstraint("CK_PurchaseOrders_Status", $"[Status] IN ({statuses})"));
+
+            // 門市與四個「操作者」都用 Restrict：叫貨單是採購紀錄，不能因為刪除門市或帳號而消失
+            order.HasOne<Store>().WithMany().HasForeignKey(o => o.StoreId).OnDelete(DeleteBehavior.Restrict);
+            order.HasOne(o => o.CreatedBy).WithMany().HasForeignKey(o => o.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            order.HasOne(o => o.UpdatedBy).WithMany().HasForeignKey(o => o.UpdatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            order.HasOne(o => o.ApprovedBy).WithMany().HasForeignKey(o => o.ApprovedByUserId).OnDelete(DeleteBehavior.Restrict);
+            order.HasOne(o => o.CancelledBy).WithMany().HasForeignKey(o => o.CancelledByUserId).OnDelete(DeleteBehavior.Restrict);
+
+            // 叫貨單 → 品項：CASCADE（品項不會脫離叫貨單單獨存在；叫貨單本身沒有刪除功能，只能取消）
+            order.HasMany(o => o.Lines).WithOne().HasForeignKey(l => l.PurchaseOrderId);
+
+            // 最常見的查詢是「某門市待核准的單」；StoreId 是第一欄，外鍵查詢也能使用這個索引
+            order.HasIndex(o => new { o.StoreId, o.Status });
+        });
+
+        modelBuilder.Entity<PurchaseOrderLine>(line =>
+        {
+            // 叫貨單用到的食材不可刪除（程式會先檢查並回 409，外鍵是第二道防線）
+            line.HasOne(l => l.Ingredient).WithMany().HasForeignKey(l => l.IngredientId)
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName(FkPurchaseOrderLineIngredient);
+
+            // 同一張叫貨單裡，同一種食材只能出現一次
+            line.HasIndex(l => new { l.PurchaseOrderId, l.IngredientId }).IsUnique()
+                .HasDatabaseName(UxPurchaseOrderLineIngredient);
+
+            // 數量的資料庫防線：叫貨量必須大於 0，已收數量不可為負
+            line.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_PurchaseOrderLines_OrderedQty", "[OrderedQty] > 0");
+                t.HasCheckConstraint("CK_PurchaseOrderLines_ReceivedQty", "[ReceivedQty] >= 0");
+            });
         });
 
         // 配方仍在使用的食材不可刪除（預設是 CASCADE，會把配方一起刪掉，風險太高）

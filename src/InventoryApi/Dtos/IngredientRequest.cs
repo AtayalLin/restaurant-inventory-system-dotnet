@@ -21,9 +21,11 @@ public class IngredientRequest
     [DecimalPlaces(2)]
     public decimal SafetyStock { get; set; }
 
+    // 可為 null（與單價相同）：新增時未提供＝0；修改時未提供＝保留原值。
+    // 最低訂購量是總部規則，若「沒帶」被當成 0 寫入，強制規則會悄悄失效
     [Range(typeof(decimal), "0", "99999999", ErrorMessage = "最低訂購量不可為負數")]
     [DecimalPlaces(2)]
-    public decimal MinOrderQty { get; set; }
+    public decimal? MinOrderQty { get; set; }
 
     // 單價（每 1 個單位的成本）：叫貨時計算金額用。
     // 設為可為 null：新增時未提供＝0；修改時未提供＝保留原值。
@@ -31,6 +33,9 @@ public class IngredientRequest
     [Range(typeof(decimal), "0", "999999", ErrorMessage = "單價不可為負數")]
     [DecimalPlaces(4)]                        // 對應資料庫 decimal(10,4)
     public decimal? UnitCost { get; set; }
+
+    // 低於最低訂購量時是否拒絕建立叫貨單；與單價相同：新增時未提供＝false（只提醒），修改時未提供＝保留原值
+    public bool? EnforceMinOrderQty { get; set; }
 
     // 修改時必填：前端讀取資料時拿到的版本號，送回來給樂觀鎖比對
     public byte[]? RowVersion { get; set; }
@@ -45,8 +50,11 @@ public class IngredientRequest
         entity.Unit = Unit.Trim();
         entity.Stock = Stock;
         entity.SafetyStock = SafetyStock;
-        entity.MinOrderQty = MinOrderQty;
+        if (MinOrderQty is decimal minOrderQty)   // 未提供時不動原值（新增時 Entity 預設為 0）
+            entity.MinOrderQty = minOrderQty;
         if (UnitCost is decimal unitCost)   // 未提供時不動原值（新增時 Entity 預設為 0）
             entity.UnitCost = unitCost;
+        if (EnforceMinOrderQty is bool enforce)
+            entity.EnforceMinOrderQty = enforce;
     }
 }

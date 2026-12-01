@@ -20,7 +20,8 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("Default")));
 // 註冊庫存服務；Scoped：每個 HTTP 請求建立一個實例，與 DbContext 的生命週期一致
 builder.Services.AddScoped<InventoryService>();
-builder.Services.AddScoped<ProductService>();   // 商品與配方管理（PR 2-1）
+builder.Services.AddScoped<ProductService>();         // 商品與配方管理（PR 2-1）
+builder.Services.AddScoped<PurchaseOrderService>();   // 叫貨單（PR 2-2）
 
 // ---------- 認證：JWT ----------
 

@@ -12,7 +12,7 @@ namespace InventoryApi.Controllers;
 /// 食材 CRUD API，路由為 /api/ingredients。
 /// 權限：所有登入者可查詢自己門市的食材；新增、修改、刪除限老闆與店長。
 /// 跨門市存取一律回 404（而非 403），不讓其他門市的人得知該筆資料是否存在。
-/// 單價（UnitCost）：只有老闆能設定，員工看不到（見 CanSetUnitCost、CanSeeUnitCost）。
+/// 供應商條件（單價、最低訂購量、是否強制）：只有老闆能設定（見 HeadquartersFieldViolation）；員工看不到單價（見 CurrentUserExtensions.CanSeeCosts）。
 /// </summary>
 [ApiController]                   // 自動驗證 DTO，失敗時回傳 400 ProblemDetails
 [Route("api/[controller]")]
@@ -37,9 +37,9 @@ public class IngredientsController(AppDbContext db) : ControllerBase   // AppDbC
     [Authorize(Roles = Roles.OwnerOrManager)]
     public async Task<ActionResult<IngredientResponse>> Create(IngredientRequest req)
     {
-        // 新食材的單價從 0 開始；店長送非 0 的單價 → 403
-        if (!CanSetUnitCost(req, currentUnitCost: 0))
-            return Problem(statusCode: 403, title: UnitCostForbiddenMessage);
+        // 新食材的單價從 0、是否強制從 false 開始；店長送其他值 → 403
+        if (HeadquartersFieldViolation(req, existing: null) is { } createViolation)
+            return Problem(statusCode: 403, title: createViolation);
 
         // 店長：一律使用 Token 裡的門市，忽略請求中的 storeId（防止偽造）
         // 老闆：管理多家門市，必須在請求中指定要新增到哪一家
@@ -87,8 +87,8 @@ public class IngredientsController(AppDbContext db) : ControllerBase   // AppDbC
         if (!ingredient.RowVersion.SequenceEqual(req.RowVersion))
             return Problem(statusCode: 409, title: "資料已被其他人修改，請重新整理後再試");
 
-        if (!CanSetUnitCost(req, ingredient.UnitCost))
-            return Problem(statusCode: 403, title: UnitCostForbiddenMessage);
+        if (HeadquartersFieldViolation(req, ingredient) is { } updateViolation)
+            return Problem(statusCode: 403, title: updateViolation);
 
         // 單位建立後不可修改（老闆也一樣）：例如 g 改成 kg，既有的庫存數字、配方用量與單價的意義
         // 會全部悄悄改變，而且店長能藉此讓叫貨金額看起來變小。要換單位請新增一個食材
@@ -131,10 +131,18 @@ public class IngredientsController(AppDbContext db) : ControllerBase   // AppDbC
         var ingredient = await VisibleIngredients().FirstOrDefaultAsync(i => i.Id == id);
         if (ingredient is null) return NotFound();
 
+        // 總部管理的食材，店長不能刪除：否則店長可以「刪掉再用同名重建」，新食材不強制、單價為 0，總部的設定就全部失效
+        if (User.GetStoreScope() is not null && IsHeadquartersManaged(ingredient))
+            return Problem(statusCode: 403, title: "此食材由總部管理（已設定單價或強制最低訂購量），只有總部可以刪除");
+
         // 程式先擋一次，回傳清楚的訊息；資料庫的 RESTRICT 是第二道防線
         const string usedByRecipe = "此食材仍被商品配方使用，無法刪除";
+        const string usedByPurchaseOrder = "此食材已用於叫貨單，無法刪除";
         if (await db.RecipeItems.AnyAsync(r => r.IngredientId == id))
             return Problem(statusCode: 409, title: usedByRecipe);
+        // 叫貨單（包含已取消的）是採購紀錄，必須保留；刪掉食材會讓單據上出現不存在的品項
+        if (await db.PurchaseOrderLines.AnyAsync(l => l.IngredientId == id))
+            return Problem(statusCode: 409, title: usedByPurchaseOrder);
 
         db.Ingredients.Remove(ingredient);
         try
@@ -155,24 +163,58 @@ public class IngredientsController(AppDbContext db) : ControllerBase   // AppDbC
             // 第二道防線：檢查之後、刪除之前，剛好有人把這個食材加進配方，外鍵擋下刪除 → 409 而不是 500
             return Problem(statusCode: 409, title: usedByRecipe);
         }
+        catch (DbUpdateException ex) when (ex.IsViolationOf(AppDbContext.FkPurchaseOrderLineIngredient))
+        {
+            // 同上：檢查之後、刪除之前，剛好有人把這個食材加進叫貨單
+            return Problem(statusCode: 409, title: usedByPurchaseOrder);
+        }
         return NoContent();   // 204：刪除成功，不回傳內容
     }
 
     private const string UnitCostForbiddenMessage = "食材單價由總部設定，門市無法修改";
+    private const string MinOrderRuleForbiddenMessage = "最低訂購量與是否強制由總部設定，門市無法修改";
     private const string DuplicateNameMessage = "食材名稱已存在";
 
     /// <summary>
-    /// 單價只能由老闆（總部）設定：叫貨金額與核准上限都以單價計算，
-    /// 若店長能改單價，就能先調低單價、讓大額叫貨落在自己可核准的範圍內（設計文件：下單的人不能改核准門檻）。
-    /// 店長「沒送單價」或「送回相同的單價」都允許：前端常把查到的整筆資料改完再送回來。
+    /// 「總部管理的食材」：總部設定過單價或強制最低訂購量（店長無法設定這兩項，所以只可能是總部設的）。
+    /// 店長對這類食材不能改名、不能改最低訂購量、不能刪除，但可以照常更新庫存等日常欄位；
+    /// 店長自己建立的食材（單價 0、不強制）則可以完整管理。刪除、改名、改最低量都用這同一個判斷
     /// </summary>
-    private bool CanSetUnitCost(IngredientRequest req, decimal currentUnitCost) =>
-        User.GetStoreScope() is null || req.UnitCost is null || req.UnitCost == currentUnitCost;
+    private static bool IsHeadquartersManaged(Ingredient ingredient) =>
+        ingredient.UnitCost != 0 || ingredient.EnforceMinOrderQty;
 
-    /// <summary>單價屬於財務資訊：老闆與店長看得到，員工看不到（白名單，之後新增角色預設也看不到）</summary>
-    private bool CanSeeUnitCost() => User.IsInRole(Roles.Owner) || User.IsInRole(Roles.Manager);
+    /// <summary>
+    /// 店長修改時違反總部規則的原因；沒有違反時回傳 null。老闆不受限制。
+    /// </summary>
+    /// <remarks>
+    /// - 單價、是否強制：一律只有總部能設定。叫貨金額與核准上限都以單價計算，
+    ///   店長能改就能先調低單價、讓大額叫貨落在自己可核准的範圍內（設計文件：下單的人不能改核准門檻）
+    /// - 總部管理的食材，店長不能改最低訂購量（否則可以改成 0 讓「強制」失效），
+    ///   也不能改名（否則可以「把舊的改名、再新增一個同名的」，新食材沒有總部設定）
+    /// 店長「沒送」或「送回相同的值」都允許：前端常把查到的整筆資料改完再送回來。
+    /// </remarks>
+    private string? HeadquartersFieldViolation(IngredientRequest req, Ingredient? existing)
+    {
+        if (User.GetStoreScope() is null)
+            return null;   // 老闆（總部）
 
-    private IngredientResponse ToResponse(Ingredient ingredient) => IngredientResponse.From(ingredient, CanSeeUnitCost());
+        if (req.UnitCost is decimal cost && cost != (existing?.UnitCost ?? 0))
+            return UnitCostForbiddenMessage;
+        if (req.EnforceMinOrderQty is bool enforce && enforce != (existing?.EnforceMinOrderQty ?? false))
+            return MinOrderRuleForbiddenMessage;
+
+        if (existing is not null && IsHeadquartersManaged(existing))
+        {
+            if (req.MinOrderQty is decimal min && min != existing.MinOrderQty)
+                return MinOrderRuleForbiddenMessage;
+            if (req.Name.Trim() != existing.Name)
+                return "此食材由總部管理（已設定單價或強制最低訂購量），門市不能改名";
+        }
+        return null;
+    }
+
+    // 單價屬於財務資訊：老闆與店長看得到，員工看不到（規則與叫貨單共用，見 CurrentUserExtensions.CanSeeCosts）
+    private IngredientResponse ToResponse(Ingredient ingredient) => IngredientResponse.From(ingredient, User.CanSeeCosts());
 
     /// <summary>
     /// 目前使用者「看得到」的食材：老闆看全部，其他人只看自己門市。

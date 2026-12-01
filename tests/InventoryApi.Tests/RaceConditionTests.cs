@@ -217,7 +217,102 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         Assert.Equal(ResultStatus.NotFound, result.Status);
     }
 
+    // ==================== 叫貨單（PR 2-2） ====================
+
+    [Fact]
+    public async Task 核准時叫貨單剛好被取消_回傳衝突且維持已取消()
+    {
+        var order = await CreatePurchaseOrderAsync();
+
+        // 老闆按下核准、準備寫入時，店長剛好把這張單取消了
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.PurchaseOrders.Where(o => o.Id == order.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, PurchaseOrderStatus.Cancelled)));
+
+        var result = await new PurchaseOrderService(db, TimeProvider.System)
+            .ApproveAsync(order.Id, order.RowVersion, storeScope: null, userId: BossUserId);
+
+        Assert.Equal(ResultStatus.Conflict, result.Status);
+        Assert.Equal(PurchaseOrderStatus.Cancelled, await GetPurchaseOrderStatusAsync(order.Id));   // 不會變成「已核准」
+    }
+
+    [Fact]
+    public async Task 修改叫貨單時剛好被核准_回傳衝突且維持已核准()
+    {
+        var order = await CreatePurchaseOrderAsync();
+
+        // 店長送出修改、準備寫入時，老闆剛好核准了舊內容
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.PurchaseOrders.Where(o => o.Id == order.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, PurchaseOrderStatus.Approved)));
+
+        var result = await new PurchaseOrderService(db, TimeProvider.System).UpdateAsync(order.Id,
+            new PurchaseOrderUpdateRequest { Lines = [new() { IngredientId = Cabbage, Quantity = 9000 }], RowVersion = order.RowVersion },
+            storeId: HeadStoreId, userId: ManagerUserId);
+
+        // 若修改成功，老闆核准的就是他沒看過的數量；應該讓店長重新整理，看到「已核准」再決定要不要改
+        Assert.Equal(ResultStatus.Conflict, result.Status);
+        Assert.Equal(PurchaseOrderStatus.Approved, await GetPurchaseOrderStatusAsync(order.Id));
+    }
+
+    [Fact]
+    public async Task 建立叫貨單時用到的食材剛好被刪除_回傳輸入錯誤()
+    {
+        var ingredientId = await CreateIngredientAsync();
+
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.Ingredients.Where(i => i.Id == ingredientId).ExecuteDeleteAsync());
+
+        var result = await new PurchaseOrderService(db, TimeProvider.System).CreateAsync(
+            new PurchaseOrderRequest { Lines = [new() { IngredientId = ingredientId, Quantity = 10 }] },
+            storeId: HeadStoreId, userId: ManagerUserId);
+
+        Assert.Equal(ResultStatus.Invalid, result.Status);
+    }
+
+    [Fact]
+    public async Task 刪除食材時剛好被加進叫貨單_回傳衝突且食材保留()
+    {
+        var ingredientId = await CreateIngredientAsync();
+        var order = await CreatePurchaseOrderAsync();
+
+        // 「沒有叫貨單使用」的檢查已通過、準備刪除時，店長把這個食材加進了叫貨單
+        await using var db = CreateContextWithInterceptor(async other =>
+        {
+            other.PurchaseOrderLines.Add(new PurchaseOrderLine
+            {
+                PurchaseOrderId = order.Id, IngredientId = ingredientId, OrderedQty = 1, UnitCost = 0,
+            });
+            await other.SaveChangesAsync();
+        });
+
+        var result = await AsOwner(new IngredientsController(db)).Delete(ingredientId);
+
+        Assert.Equal(StatusCodes.Status409Conflict, Assert.IsAssignableFrom<ObjectResult>(result).StatusCode);
+        await using var check = fx.CreateContext();
+        Assert.True(await check.Ingredients.AnyAsync(i => i.Id == ingredientId));
+    }
+
     // ---------- 測試輔助 ----------
+
+    private const int BossUserId = 1;      // 種子帳號 boss
+    private const int ManagerUserId = 2;   // 種子帳號 manager1（總店店長）
+
+    /// <summary>以總店店長身分建立一張待核准的叫貨單（高麗菜 3000g）</summary>
+    private async Task<PurchaseOrder> CreatePurchaseOrderAsync()
+    {
+        await using var db = fx.CreateContext();
+        var result = await new PurchaseOrderService(db, TimeProvider.System).CreateAsync(
+            new PurchaseOrderRequest { Lines = [new() { IngredientId = Cabbage, Quantity = 3000 }] },
+            storeId: HeadStoreId, userId: ManagerUserId);
+        return result.Value!;
+    }
+
+    private async Task<PurchaseOrderStatus> GetPurchaseOrderStatusAsync(int orderId)
+    {
+        await using var db = fx.CreateContext();
+        return await db.PurchaseOrders.Where(o => o.Id == orderId).Select(o => o.Status).SingleAsync();
+    }
 
     /// <summary>
     /// 讓直接建立的 Controller 以「老闆」身分執行。

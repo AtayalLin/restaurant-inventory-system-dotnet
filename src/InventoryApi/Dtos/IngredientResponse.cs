@@ -11,12 +11,12 @@ namespace InventoryApi.Dtos;
 /// </remarks>
 public record IngredientResponse(
     int Id, int StoreId, string Name, string Unit,
-    decimal Stock, decimal SafetyStock, decimal MinOrderQty,
+    decimal Stock, decimal SafetyStock, decimal MinOrderQty, bool EnforceMinOrderQty,
     decimal? UnitCost,
     byte[] RowVersion)   // 修改時要送回來給樂觀鎖比對；JSON 中是 Base64 字串
 {
     public static IngredientResponse From(Ingredient i, bool canSeeCost) => new(
-        i.Id, i.StoreId, i.Name, i.Unit, i.Stock, i.SafetyStock, i.MinOrderQty,
+        i.Id, i.StoreId, i.Name, i.Unit, i.Stock, i.SafetyStock, i.MinOrderQty, i.EnforceMinOrderQty,
         canSeeCost ? i.UnitCost : null,
         i.RowVersion);
 }
