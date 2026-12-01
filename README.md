@@ -7,7 +7,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
-![xUnit](https://img.shields.io/badge/tests-xUnit%2053%20passed-success)
+![xUnit](https://img.shields.io/badge/tests-xUnit%20102%20passed-success)
 
 ## 功能
 
@@ -17,15 +17,20 @@
 | `GET /api/auth/me` | 目前使用者的角色與門市 | ✅ | ✅ | ✅ |
 | `GET /api/ingredients` | 列出食材（員工看不到單價） | 全部門市 | 自己門市 | 自己門市 |
 | `GET /api/ingredients/{id}` | 查詢單一食材 | ✅ | 自己門市 | 自己門市 |
-| `POST /api/ingredients` | 新增食材（欄位驗證、同門市名稱不可重複） | ✅ 需指定門市 | 自己門市，**不可設定單價** | ❌ 403 |
-| `PUT /api/ingredients/{id}` | 修改食材（樂觀鎖，需帶 `rowVersion`；單位建立後不可修改） | ✅ | 自己門市，**不可修改單價** | ❌ 403 |
-| `DELETE /api/ingredients/{id}` | 刪除食材（配方使用中則拒絕） | ✅ | 自己門市 | ❌ 403 |
+| `POST /api/ingredients` | 新增食材（欄位驗證、同門市名稱不可重複） | ✅ 需指定門市 | 自己門市，**不可設定單價與強制最低量** | ❌ 403 |
+| `PUT /api/ingredients/{id}` | 修改食材（樂觀鎖，需帶 `rowVersion`；單位建立後不可修改） | ✅ | 自己門市；**總部管理的食材**不可改名、改單價、改最低訂購量 | ❌ 403 |
+| `DELETE /api/ingredients/{id}` | 刪除食材（配方或叫貨單使用中則拒絕） | ✅ | 自己門市；總部管理的食材不可刪除 | ❌ 403 |
 | `GET /api/products`、`GET /api/products/{id}` | 列出／查詢商品與配方 | 全部門市 | 自己門市 | 自己門市 |
 | `POST /api/products` | 新增商品：老闆建立**總部商品**，店長建立**店限定商品** | ✅ 需指定門市 | 自己門市 | ❌ 403 |
 | `PUT /api/products/{id}` | 修改名稱與整份配方（樂觀鎖，需帶 `rowVersion`） | ✅ | 只限店限定商品 | ❌ 403 |
 | `PATCH /api/products/{id}/store-settings` | 調整門市售價、上下架 | ✅ | 自己門市（含總部商品） | ❌ 403 |
 | `DELETE /api/products/{id}` | 刪除商品（已有出餐紀錄則拒絕，請改為下架） | ✅ | 只限店限定商品 | ❌ 403 |
 | `POST /api/products/{id}/serve` | **出餐：依配方整筆扣庫存**（已下架的商品回 404） | ✅ | 自己門市 | 自己門市 |
+| `GET /api/purchase-orders?status=&take=`、`GET /{id}` | 列出／查詢叫貨單（新的在前，預設 50 筆） | 全部門市 | 自己門市 | 自己門市，**看不到金額** |
+| `POST /api/purchase-orders` | 建立叫貨單（強制最低訂購量的食材低於最低量回 400） | ❌ 403 | 自己門市 | ❌ 403 |
+| `PUT /api/purchase-orders/{id}` | 修改叫貨單（需帶 `rowVersion`；已核准的單會退回待核准） | ❌ 403 | 自己門市 | ❌ 403 |
+| `POST /api/purchase-orders/{id}/approve` | **核准（需帶檢視時的 `rowVersion`）** | ✅ | ❌ 403（PR 2-3 開放） | ❌ 403 |
+| `POST /api/purchase-orders/{id}/cancel` | 取消（原因選填） | ✅ | 自己門市 | ❌ 403 |
 
 除了登入以外，所有 API 都需要在標頭帶上 `Authorization: Bearer {token}`。
 
@@ -110,7 +115,15 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 程式先檢查（名稱是否重複、是否有出餐紀錄），再寫入資料庫；兩者之間若剛好有別人改了資料，由資料庫約束擋下。
 
 - `DbErrors.IsViolationOf` 依**約束名稱**判斷是哪一種違反，只把預期的情況轉成 404／409，逾時、死結等其他錯誤照常往外拋並留下紀錄
-- 這類競態用兩個請求同時送出很難穩定重現，測試改用 EF Core 的 `SaveChangesInterceptor`，在寫入前一刻插入「另一位使用者的操作」，讓每種競態都**必定發生**（`RaceConditionTests`，11 個）
+- 這類競態用兩個請求同時送出很難穩定重現，測試改用 EF Core 的 `SaveChangesInterceptor`，在寫入前一刻插入「另一位使用者的操作」，讓每種競態都**必定發生**（`RaceConditionTests`，15 個）
+
+### 8. 叫貨單：核准的必須是看到的內容
+
+- **核准必須帶檢視時的版本號**：店長若在老闆按下核准前一刻改了數量，核准會得到 409，老闆不會核准到自己沒看過的內容
+- **修改規則照業界主流**（HotSchedules、Precoro、NetSuite）：待核准可以直接改，已核准的單改了就退回待核准、重新核准
+- **最低訂購量**由總部逐項設定「強制」或「只提醒」，因為各供應商規定不同；核准時會重新檢查，因為總部可能在建單後才改成強制
+- 狀態轉換規則集中在 `PurchaseOrder` 類別，**18 個單元測試**涵蓋每一條允許與不允許的轉換，不需要資料庫
+- 所有從資料庫讀出的時間都標成 UTC，API 輸出的時間帶「Z」，前端才不會差 8 小時
 
 ## 開發中：階段 2 叫貨、進貨與報表
 
@@ -119,8 +132,9 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | PR | 內容 | 狀態 |
 |---|---|---|
 | 2-1 | 商品與配方管理、食材單價、出餐紀錄（[PR 說明](docs/pull-requests/2-1-product-management.md)） | ✅ 完成 |
-| 2-2 | 叫貨單：建立、查詢、取消、狀態機 | 下一步 |
-| 2-3～2-7 | 核准規則、收貨入庫、報表、Dapper 對照、索引優化 | 規劃中 |
+| 2-2 | 叫貨單：建立、修改、核准、取消、狀態機、最低訂購量（[PR 說明](docs/pull-requests/2-2-purchase-orders.md)） | ✅ 完成 |
+| 2-3 | 核准規則：店長在規則內自行核准，超出轉給老闆 | 下一步 |
+| 2-4～2-7 | 收貨入庫、報表、Dapper 對照、索引優化 | 規劃中 |
 
 完整的業務規則、狀態圖、資料模型、併發處理與開發進度，請見 **[階段 2 設計文件](docs/phase2-purchasing-design.md)**。
 
@@ -141,7 +155,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ## 測試
 
-53 個 xUnit 整合測試，連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）。
+102 個 xUnit 測試：84 個整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除），18 個狀態轉換的單元測試不需要資料庫。
 
 **出餐扣庫存**（5 個，直接呼叫 Service）：
 
@@ -174,9 +188,20 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 食材單價 | 只有老闆能設定；員工看不到；修改時沒帶單價會保留原值，不會被歸零 |
 | 資料正確性 | 小數位數超過資料庫欄位時回 400，不會被悄悄四捨五入；食材單位建立後不可修改 |
 
-**競態條件**（11 個，以 `SaveChangesInterceptor` 讓競態必定發生）：出餐時商品被刪除、同時建立同名商品、刪除時剛好有人出餐、修改配方時食材或商品被刪除等，皆回傳正確的 404／409／400，**不會出現 500**。
+**叫貨單**（26 個 HTTP 整合測試、18 個狀態轉換單元測試、1 個固定時間的 Service 測試）：
 
-為了確認測試真的擋得住錯誤，曾刻意移除門市過濾、角色限制、商品樂觀鎖的強制更新等程式碼，對應的測試皆會失敗。
+| 類別 | 驗證 |
+|---|---|
+| 權限 | 店長建單與修改；老闆、員工建單回 403；只有老闆能核准；員工能看單但看不到金額；店長看不到他店的單（404） |
+| 狀態轉換 | 每一條允許與不允許的轉換（單元測試）；已取消的單不能再核准、修改、取消（409）；修改已核准的單會退回待核准 |
+| 版本號 | 老闆用修改前的版本核准回 409；**同一時間點連續修改，版本號每次都會前進**（固定時間的 `TimeProvider` 重現） |
+| 最低訂購量 | 只提醒的食材照樣建立並附上提醒；強制的食材回 400；總部建單後才改成強制，舊單不能核准 |
+| 總部管理的食材 | 店長不能改名、改最低訂購量、刪除；店長自己建的食材可以完整管理；沒帶最低訂購量時保留原值 |
+| 其他 | 回應的時間帶 UTC 標記；取消可以不帶 body；列表有筆數上限 |
+
+**競態條件**（15 個，以 `SaveChangesInterceptor` 讓競態必定發生）：出餐時商品被刪除、同時建立同名商品、刪除時剛好有人出餐、核准時叫貨單剛好被取消、修改叫貨單時剛好被核准等，皆回傳正確的 404／409／400，**不會出現 500**。
+
+為了確認測試真的擋得住錯誤，曾刻意移除門市過濾、角色限制、商品樂觀鎖的強制更新、叫貨單的例外攔截等程式碼，對應的測試皆會失敗。
 
 ```bash
 dotnet test
@@ -216,11 +241,15 @@ dotnet run --project src/InventoryApi
 ```
 src/InventoryApi/
 ├─ Auth/          JWT 設定、Token 簽發、角色常數、從 Token 取得門市範圍
-├─ Controllers/   AuthController（登入）、IngredientsController、ProductsController、ServeController（出餐）
-├─ Services/      InventoryService（出餐扣庫存）、ProductService（商品與配方的權限與規則）
-├─ Models/        Store、AppUser、Ingredient、Product、RecipeItem、StockLog、ServeRecord
+├─ Controllers/   AuthController（登入）、IngredientsController、ProductsController、PurchaseOrdersController、
+│                 ServeController（出餐）、ApiControllerBase（共用：把 Service 結果轉成 HTTP 回應）
+├─ Services/      InventoryService（出餐扣庫存）、ProductService（商品與配方）、PurchaseOrderService（叫貨單）、
+│                 ServiceResult（共用的業務結果型別）
+├─ Models/        Store、AppUser、Ingredient、Product、RecipeItem、StockLog、ServeRecord、
+│                 PurchaseOrder（含狀態轉換規則）、PurchaseOrderLine
 ├─ Dtos/          請求與回應 DTO、欄位驗證（含小數位數驗證 DecimalPlacesAttribute）
-├─ Data/          AppDbContext（關聯、約束名稱、種子資料）、DbErrors（辨識約束違反）
+├─ Data/          AppDbContext（關聯、約束名稱、種子資料）、DbErrors（辨識約束違反）、
+│                 UtcDateTimeConverter（讀出的時間一律標成 UTC）
 └─ Migrations/    EF Core 資料庫遷移
 tests/InventoryApi.Tests/
 ├─ DatabaseFixture.cs          測試資料庫的建立與清除（所有測試共用、依序執行）
@@ -228,6 +257,9 @@ tests/InventoryApi.Tests/
 ├─ InventoryServiceTests.cs    出餐扣庫存的整合測試
 ├─ AuthorizationTests.cs       登入、Token、角色與門市隔離的整合測試
 ├─ ProductManagementTests.cs   商品、配方、食材單價的整合測試
+├─ PurchaseOrderTests.cs       叫貨單的整合測試
+├─ PurchaseOrderStateTests.cs  叫貨單狀態轉換的單元測試（不需要資料庫）
+├─ PurchaseOrderServiceTests.cs 需要控制時間的叫貨單測試（固定時間的 TimeProvider）
 └─ RaceConditionTests.cs       「先檢查、再寫入」之間被搶先的競態測試
 docs/
 ├─ phase2-purchasing-design.md 階段 2 設計文件

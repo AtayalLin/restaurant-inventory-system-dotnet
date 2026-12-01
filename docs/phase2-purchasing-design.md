@@ -1,7 +1,7 @@
 # 階段 2 設計文件：叫貨、進貨與報表
 
 > **狀態**：設計完成，開發中（進度見[第 10 節](#10-開發計畫與進度)）
-> **最後更新**：2026-11-30
+> **最後更新**：2026-12-01
 > **前置**：階段 1（JWT 登入、角色權限、多門市資料隔離）
 
 ---
@@ -39,10 +39,13 @@
 | 總部商品：建立、修改配方、刪除 | ✅ | ❌ | ❌ |
 | 總部商品：調整門市售價、上下架 | ✅ | ✅ 自己門市 | ❌ |
 | 店限定商品：新增、修改、刪除 | ✅ | ✅ 自己門市 | ❌ |
-| 食材單價：設定 | ✅ | ❌ 唯讀 | ❌ 看不到 |
+| 食材單價、最低訂購量是否強制：設定 | ✅ | ❌ 唯讀 | ❌ 看不到單價 |
+| 總部管理的食材（見 3.5）：改名、改最低訂購量、刪除 | ✅ | ❌ | ❌ |
 | 核准規則：設定 | ✅ | 唯讀（自己門市） | ❌ |
-| 叫貨單：建立、取消 | 只能取消 | ✅ 自己門市 | ❌ |
-| 叫貨單：核准 | ✅ 所有單據 | 只限**規則內**的單據 | ❌ |
+| 叫貨單：查看 | 所有門市 | 自己門市 | 自己門市（**看不到單價與金額**） |
+| 叫貨單：建立、修改 | ❌ | ✅ 自己門市 | ❌ |
+| 叫貨單：取消 | ✅ | ✅ 自己門市 | ❌ |
+| 叫貨單：核准 | ✅ 所有單據 | 只限**規則內**的單據（PR 2-3；PR 2-2 只有老闆能核准） | ❌ |
 | 收貨入庫 | ❌ | ✅ | ✅（現場驗收） |
 | 短收結案 | ✅ | ✅ | ❌ |
 | 報表：出餐量、食材消耗 | 所有門市 | 自己門市 | ❌ |
@@ -71,7 +74,9 @@ stateDiagram-v2
     state "已取消 Cancelled" as Cancelled
 
     [*] --> Pending : 店長建立
+    Pending --> Pending : 修改
     Pending --> Approved : 店長核准（規則內）／老闆核准
+    Approved --> Pending : 修改（需要重新核准）
     Pending --> Cancelled : 取消
     Approved --> Cancelled : 取消（尚未收貨）
     Approved --> Partial : 收貨，但未到齊
@@ -85,7 +90,10 @@ stateDiagram-v2
 - 不允許的轉換一律回 **409 Conflict**，並說明目前狀態，例如「已到齊的叫貨單不能取消」。
 - **有貨入庫後就不能取消**，只能結案。因為庫存已經加上去，取消會造成帳實不符。
 - **結案是永久的**，結案後不能再收貨；未到的數量也不再視為在途。這是參考 Oracle 餐飲後台的做法。
-- 狀態轉換規則集中寫在 `PurchaseOrder` 的方法裡，不散落在 Controller，方便單獨測試。
+- **修改**（業界主流做法：HotSchedules、Precoro、NetSuite）：待核准的單可以直接修改；已核准的單修改後**退回待核准**、清除核准紀錄，需要重新核准；開始收貨後就不能修改。品項整份取代，單價重新取當下的值。
+- **核准必須帶版本號**：老闆核准的必須是他看到的內容。若期間店長改了數量，核准會得到 409，老闆要重新檢視後再核准。
+- **核准時重新檢查「強制最低訂購量」**：總部可能在建單之後才改成強制，核准後就會送給供應商。違反時回 409（請求本身沒錯，是單據目前的內容不符合後來改變的規則；建單時違反則是輸入錯誤，回 400）。
+- 狀態轉換規則集中寫在 `PurchaseOrder` 的方法裡，不散落在 Controller，不需要資料庫就能單元測試（`PurchaseOrderStateTests`，涵蓋每一條允許與不允許的轉換）。
 
 ### 3.2 核准規則
 
@@ -147,6 +155,25 @@ stateDiagram-v2
 - **修改商品要帶版本號**（樂觀鎖，與食材相同）：兩人同時編輯時，後送出的人會得到 409，不會把別人的修改整份蓋掉。只改配方時也會更新商品的版本號，因為配方是商品的一部分。
 - **食材的單位建立後不可修改**（老闆也一樣）：把 g 改成 kg，既有的庫存數字、配方用量、單價的意義會全部悄悄改變。要換單位就新增一個食材。
 
+### 3.5 最低訂購量與總部管理的食材（PR 2-2）
+
+**最低訂購量**：各供應商規定不同，所以由總部逐項設定（業界做法：Restaurant365、HotSchedules、SAP 都可以依供應商設定）。
+
+| 設定 | 叫貨數量低於最低訂購量時 |
+|---|---|
+| **強制**（`EnforceMinOrderQty = true`） | 建單、修改回 400，核准回 409；錯誤訊息列出所有不足的品項 |
+| **只提醒**（預設） | 照樣建立，回應的 `warnings` 列出提醒。只有還能修改的單（待核准、已核准）才提醒，已取消的舊單不顯示 |
+
+**總部管理的食材**＝總部設定過單價或強制最低訂購量的食材。店長無法設定這兩項，所以只可能是總部設的。
+
+| 操作 | 總部管理的食材 | 店長自己建的食材（單價 0、不強制） |
+|---|---|---|
+| 店長修改庫存、安全庫存 | ✅ | ✅ |
+| 店長改名、改最低訂購量 | ❌ 403 | ✅ |
+| 店長刪除 | ❌ 403 | ✅（沒被配方或叫貨單使用時） |
+
+如果店長能刪除或改名，就能「把舊的刪掉或改名，再新增一個同名的」，新食材沒有總部的設定，強制規則和單價就失效了。
+
 ---
 
 ## 4. 資料模型
@@ -170,16 +197,16 @@ erDiagram
 
 | 資料表 | 新增或變更 | 說明 |
 |---|---|---|
-| `Ingredient` | 加 `UnitCost`（小數 4 位） | 計算叫貨金額；只有老闆能設定 |
+| `Ingredient` | 加 `UnitCost`（小數 4 位）、`EnforceMinOrderQty`（PR 2-2） | 計算叫貨金額；最低訂購量是否強制；兩者都只有老闆能設定 |
 | `Product` | 加 `Source`、`IsActive`、`RowVersion` | 總部商品或店限定商品；上下架；樂觀鎖 |
 | `StoreApprovalPolicy` | 新增 | 核准規則，見 3.2 |
-| `PurchaseOrder` | 新增 | 狀態、核准層級與原因、套用的規則、建立者、核准者、各時間點、`RowVersion` |
-| `PurchaseOrderLine` | 新增 | 叫貨數量、累計實收數量、建單時的單價 |
+| `PurchaseOrder` | 新增（PR 2-2） | 狀態、備註、建立／最後修改／核准／取消的操作者與時間、取消原因、`RowVersion`。核准層級與套用的規則在 PR 2-3 加入 |
+| `PurchaseOrderLine` | 新增（PR 2-2） | 叫貨數量、累計實收數量、建單（或修改）當下的單價；同一張單同一食材只能出現一次；叫貨量必須大於 0（CHECK 約束） |
 | `GoodsReceipt`、`GoodsReceiptLine` | 新增 | 每次收貨的人、時間、實收數量；是否與建單者為同一人 |
 | `StockLog` | 加 `Type`、`ReferenceId`；補上外鍵 | 區分出餐和進貨，並連到來源單據 |
 | `ServeRecord` | 新增（PR 2-1） | 每次出餐的商品、份數、門市、時間；有紀錄的商品不能刪除 |
 
-所有時間都存 UTC，報表以**台灣時間（UTC+8）**切日。
+所有時間都存 UTC，報表以**台灣時間（UTC+8）**切日。讀取時一律標成 UTC（`UtcDateTimeConverter`，全域套用），API 輸出的時間都帶結尾的「Z」，前端才不會當成本地時間、差 8 小時。
 
 ---
 
@@ -190,10 +217,11 @@ erDiagram
 | `GET`、`POST /api/products`；`GET`、`PUT`、`DELETE /api/products/{id}` | 商品與配方管理（可修改的範圍依角色和商品來源決定；PUT 需帶 `rowVersion`） |
 | `PATCH /api/products/{id}/store-settings` | 調整門市售價、上下架（只改指定欄位，不需版本號） |
 | `GET`、`POST /api/stores/{storeId}/approval-policies`；`PUT`、`DELETE /api/stores/{storeId}/approval-policies/{id}` | 核准規則（老闆設定） |
-| `POST /api/purchase-orders` | 建立叫貨單；回應會包含核准層級與原因 |
-| `GET /api/purchase-orders?status=`、`GET /api/purchase-orders/{id}` | 查詢叫貨單（含每一項的收貨進度） |
-| `POST /api/purchase-orders/{id}/approve` | 核准 |
-| `POST /api/purchase-orders/{id}/cancel` | 取消 |
+| `POST /api/purchase-orders` | 建立叫貨單（店長）；PR 2-3 起，回應會包含核准層級與原因 |
+| `PUT /api/purchase-orders/{id}` | 修改叫貨單（店長，需帶 `rowVersion`）；已核准的單會退回待核准 |
+| `GET /api/purchase-orders?status=&take=`、`GET /api/purchase-orders/{id}` | 查詢叫貨單（新的在前，預設 50 筆、最多 200 筆；含每一項的收貨進度） |
+| `POST /api/purchase-orders/{id}/approve` | 核准（需帶 `rowVersion`） |
+| `POST /api/purchase-orders/{id}/cancel` | 取消（取消原因選填，可以不帶 body） |
 | `POST /api/purchase-orders/{id}/receipts` | 收貨入庫（可以多次呼叫） |
 | `POST /api/purchase-orders/{id}/close` | 短收結案 |
 | `GET /api/reports/daily-serves?from=&to=` | 每日各商品出餐份數 |
@@ -209,7 +237,9 @@ erDiagram
 | 情境 | 風險 | 防護方式 |
 |---|---|---|
 | 店長連按兩次「收貨」，或兩人同時收貨 | 庫存加兩次 | 叫貨單 `RowVersion` 樂觀鎖，加上「累計實收不得超過上限」的檢查；後到的請求回 409 |
-| 一人核准、另一人同時取消 | 單據同時是核准又是取消 | 叫貨單 `RowVersion`，只有一方成功 |
+| 一人核准、另一人同時取消 | 單據同時是核准又是取消 | 叫貨單 `RowVersion`，只有一方成功（PR 2-2 已實作並測試） |
+| 老闆檢視後、按下核准前，店長改了數量 | 老闆核准了沒看過的內容 | 核准必須帶檢視時的版本號，不符回 409（PR 2-2） |
+| 同一時間點、只改品項的修改 | 叫貨單列沒變動，版本號不前進，舊版本號仍能核准 | 修改時強制更新叫貨單列（PR 2-2，以固定時間的 `TimeProvider` 測試重現） |
 | 收貨和出餐同時修改同一項食材 | 庫存算錯 | 食材 `RowVersion`，沿用階段 1 出餐的「衝突時最多重試 3 次」機制 |
 | 收貨寫到一半失敗 | 庫存加了，但叫貨單沒更新 | 單次 `SaveChanges` 包在同一個交易內，全部成功或全部回滾 |
 
@@ -233,6 +263,12 @@ erDiagram
 | 資料庫約束違反只依「約束名稱」轉換成 4xx | 攔截所有資料庫錯誤 | 只處理預期中的競態；死結、逾時等錯誤照常往外拋，不會被誤報成錯誤的原因 |
 | 已收貨的單據只能結案，不能取消 | 允許取消並回沖庫存 | 回沖會和期間內的出餐互相影響，帳務複雜且容易出錯 |
 | 報表同時提供 EF Core 和 Dapper 寫法 | 只用一種 | 展示兩者的取捨：EF Core 型別安全、好維護；原生 SQL 能完全控制查詢，適合複雜報表 |
+| 最低訂購量由總部逐項設定「強制」或「只提醒」 | 一律強制／一律只提醒 | 各供應商規定不同；業界系統都可依供應商設定 |
+| 已核准的叫貨單修改後退回待核准 | 核准後不能修改／修改後維持已核准 | 業界主流做法；內容變了，原本的核准就不該有效 |
+| 核准必須帶版本號 | 核准不需要版本號 | 老闆核准的必須是他看到的內容，否則店長可以在老闆核准前一刻改數量 |
+| 取消不需要版本號 | 取消也要版本號 | 不論內容是什麼都可以取消；讀取到寫入之間的變動，仍由讀取時的版本號擋下 |
+| 「總部管理的食材」以「有沒有單價或強制」判斷 | 另外記錄「這個值是誰設的」 | 店長無法設定這兩項，所以只可能是總部設的；之後加入供應商資料表時，再改成依供應商判斷 |
+| 叫貨單列表限制筆數（預設 50、最多 200） | 不限筆數／完整分頁 | 單據會不斷累積；完整分頁和前端列表畫面一起在階段 3 處理 |
 
 ---
 
@@ -250,6 +286,8 @@ erDiagram
 | 分店提出、分層核准，下單者不能改門檻 | Supy：多數連鎖採 2～3 層核准（店內、區經理、財務或老闆），門檻只在下單者無法修改時才有效 | 第一版做兩層（店長、老闆）；區經理列為後續 |
 | 員工看不到完整報表 | Toast、Lightspeed、Oracle Simphony：員工只看個人或班次報表，完整銷售報表限經理以上 | 員工只能看低庫存清單（營運資訊，不是財務資訊）；食材單價也不顯示給員工 |
 | 單價由總部設定 | Restaurant365：連鎖各店向相同的核可供應商、以相同的議定價格採購，才能控制成本並集中議價 | 單價只能由老闆設定，店長唯讀 |
+| 最低訂購量可設定強制或只提醒 | Restaurant365：不到最低量時顯示紅色提示，送出前要調整。HotSchedules：每個供應商可勾選是否阻擋。SAP、Dynamics 365：預設警告，可改成錯誤 | 總部逐項設定；預設只提醒 |
+| 核准後修改要重新核准 | Foodics：核准前可修改。HotSchedules、Precoro、NetSuite、inFlow：核准後修改會退回待核准，重跑核准流程。Precoro：只有還沒收貨的部分可以改 | 待核准可直接改；已核准修改後退回待核准；開始收貨後不能改 |
 
 ---
 
@@ -259,7 +297,7 @@ erDiagram
 
 **測試層級**：
 
-- **單元測試**：`ApprovalPolicyEvaluator` 的判斷邏輯，不需要資料庫，執行很快
+- **單元測試**：叫貨單的狀態轉換（`PurchaseOrderStateTests`，PR 2-2）、`ApprovalPolicyEvaluator` 的判斷邏輯（PR 2-3），不需要資料庫，執行很快
 - **整合測試**：連到真正的 SQL Server 測試資料庫（`InventoryDb_Test`），用真實的 HTTP 請求驗證權限、狀態碼和交易
 - **手動驗證**：`InventoryApi.http` 收錄每支 API 的呼叫範例
 
@@ -275,7 +313,9 @@ erDiagram
 | 報表 | 數字正確；**台灣時間跨日邊界**（UTC 23:30 屬於台灣的隔天）；店長看不到他店資料 |
 | EF Core 與 Dapper | 同一批資料下，兩個版本的結果完全相同 |
 
-**測試數量**：階段 1 結束時 18 個；PR 2-1 完成後 **53 個**（含 11 個競態測試）。階段 2 全部完成後預計約 90 個。
+**測試數量**：階段 1 結束時 18 個；PR 2-1 完成後 53 個；PR 2-2 完成後 **102 個**（含 18 個狀態轉換單元測試、15 個競態測試）。原本預估階段 2 全部完成約 90 個，實際會超過。
+
+**需要控制時間的測試**：程式一律透過 `TimeProvider` 取得時間，測試可以換成固定時間，重現「同一時間點連續修改」這類用系統時間很難碰到的情況（`PurchaseOrderServiceTests`，PR 2-2）。
 
 **競態測試的做法**（PR 2-1 建立，之後的 PR 沿用）：「先檢查、再寫入」之間被別人搶先的情況，靠兩個請求同時送出很難穩定重現。測試改用 EF Core 的 `SaveChangesInterceptor`，在寫入前一刻（或剛寫入後）插入「另一位使用者的操作」，讓競態每次都必定發生。
 
@@ -286,7 +326,7 @@ erDiagram
 每一項都是一個獨立的 PR，可以分別審查與驗證。
 
 - [x] **2-1** 商品與配方管理 API（總部商品、店限定商品、上下架）、食材單價、出餐紀錄 → [PR 說明](pull-requests/2-1-product-management.md)
-- [ ] **2-2** 叫貨單：建立、查詢、取消、狀態機
+- [x] **2-2** 叫貨單：建立、修改、查詢、核准（先由老闆）、取消、狀態機、最低訂購量 → [PR 說明](pull-requests/2-2-purchase-orders.md)
 - [ ] **2-3** 核准規則：平常規則與活動規則，店長在規則內核准，超出轉給老闆
 - [ ] **2-4** 收貨入庫：分次收貨、短收結案、超收容差、併發防護
 - [ ] **2-5** 出餐紀錄與報表 API（EF Core）
@@ -306,6 +346,10 @@ erDiagram
 - **盲收**：收貨畫面隱藏叫貨數量，讓清點更確實（業界的驗收做法之一）
 - **自動建議叫貨**：低於安全庫存時自動產生叫貨單草稿
 - **通知**：低庫存和待核准的通知，列在階段 4（SignalR 即時推播）
+- **叫貨單的修改歷史**：只記錄最後一次修改的人與時間，沒有保留每一版的內容
+- **重複送出**：店長連按兩次「建立」會產生兩張單（之後可用 Idempotency Key 防止）
+- **叫貨單列表**：只有筆數上限，還沒有完整分頁（階段 3 的前端一起處理）
+- **總部管理的食材**：目前以「有沒有單價或強制」判斷。總部只設了最低訂購量（不強制、沒有單價）的食材，店長仍能管理；這種最低量只會產生提醒，沒有實質影響。之後加入供應商資料表時改成依供應商判斷
 - **階段 1 遺留的資料庫預設值**：`Ingredients`、`Products` 的 `StoreId` 欄位仍有 DEFAULT 約束（值為 1），用 SQL 直接新增時漏填門市會被歸到總店。PR 2-1 已移除自己新增欄位的預設值，這個留待之後處理
 
 ---
@@ -334,6 +378,16 @@ erDiagram
 - [Supy：Multi-level purchase order approval](https://supy.io/blog/learn-multi-level-purchase-order-approval-restaurant-groups)：連鎖餐飲的分層核准
 - [Supy：Spending controls for multi-site restaurants](https://supy.io/blog/learn-restaurant-spending-controls-procurement-approval-multi-site)：下單者不能修改核准門檻
 - [Restaurant365：Restaurant order management guide](https://www.restaurant365.com/blog/restaurant-order-management-guide-and-best-automated-ordering-systems/)：各店向核可供應商、以議定價格採購
+
+**最低訂購量與叫貨單修改（PR 2-2）**
+
+- [Restaurant365：Vendor Order Minimums](https://docs.restaurant365.com/docs/vendor-order-minimums)：依金額或數量設定最低量，未達時顯示提示
+- [HotSchedules：Order Min/Max Quantity Enforcement](https://help.hotschedules.com/hc/en-us/articles/360042722851-October-26th-2016-Release-Note-Inventory-Restaurants-Order-Min-Max-Quantity-Enforcement)：可選擇強制或只提醒
+- [Oracle Fusion：Purchasing Document Validation Checks](https://docs.oracle.com/en/cloud/saas/procurement/25b/oaprc/purchasing-document-validation-checks.html)：驗證規則可設為錯誤或警告
+- [HotSchedules：Editing and Modifying a Purchase Order](https://help.hotschedules.com/hc/en-us/articles/360056383131-Inventory-Restaurants-Editing-and-Modifying-a-Purchase-Order)：修改後的單據失去核准狀態
+- [Precoro：Edit the purchase order after it was approved](https://help.precoro.com/how-to-edit-the-purchase-order-after-it-was-approved)：只有未收貨的部分可以改，修改會重跑核准流程
+- [Microsoft Dynamics 365：Purchase order approval and confirmation](https://learn.microsoft.com/en-us/dynamics365/supply-chain/procurement/purchase-order-approval-confirmation)：可設定哪些修改需要重新核准
+- [NetSuite：Editing a Purchase Order](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_N2404305.html)：修改前要先撤回核准
 
 **內部控制與權限**
 
