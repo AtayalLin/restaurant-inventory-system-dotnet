@@ -5,23 +5,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace InventoryApi.Services;
 
-/// <summary>商品操作的結果狀態；Controller 依此轉換成 HTTP 狀態碼</summary>
-public enum ProductStatus
-{
-    Success,
-    NotFound,    // 404：不存在，或屬於其他門市（不透露他店有哪些商品）
-    Forbidden,   // 403：看得到，但沒有權限做這個操作（例如店長修改總部商品的配方）
-    Invalid,     // 400：輸入不符規則（例如配方用了他店食材）
-    Conflict,    // 409：與現有資料衝突（名稱重複、已有出餐紀錄不能刪除）
-}
-
-/// <summary>商品操作結果：成功時附上商品，失敗時附上給使用者看的原因</summary>
-public record ProductResult(ProductStatus Status, Product? Product = null, string? Error = null)
-{
-    public static ProductResult Ok(Product product) => new(ProductStatus.Success, product);
-    public static ProductResult Fail(ProductStatus status, string? error = null) => new(status, null, error);
-}
-
 /// <summary>
 /// 商品與配方管理的業務邏輯（PR 2-1）。
 /// </summary>
@@ -44,14 +27,14 @@ public class ProductService(AppDbContext db)
     /// 新增商品。商品來源由「誰建立」決定，不接受前端指定：
     /// 老闆建立的是總部商品（必須指定門市），店長建立的是自己門市的店限定商品。
     /// </summary>
-    public async Task<ProductResult> CreateAsync(ProductRequest req, int? storeScope)
+    public async Task<ServiceResult<Product>> CreateAsync(ProductRequest req, int? storeScope)
     {
         // 店長：一律使用 Token 的門市，忽略請求中的 storeId（防止偽造），與食材 API 相同
         var storeId = storeScope ?? req.StoreId;
         if (storeId is null)
-            return ProductResult.Fail(ProductStatus.Invalid, "老闆新增商品時必須指定 storeId");
+            return ServiceResult<Product>.Fail(ResultStatus.Invalid, "老闆新增商品時必須指定 storeId");
         if (!await db.Stores.AnyAsync(s => s.Id == storeId))
-            return ProductResult.Fail(ProductStatus.Invalid, "指定的門市不存在");
+            return ServiceResult<Product>.Fail(ResultStatus.Invalid, "指定的門市不存在");
 
         var product = new Product
         {
@@ -67,17 +50,17 @@ public class ProductService(AppDbContext db)
     /// 修改商品的名稱與配方（配方整份取代）。不修改售價：
     /// 總部商品的售價屬於門市，老闆調整配方時若一併寫入售價，會蓋掉店長設定的門市價格
     /// </summary>
-    public async Task<ProductResult> UpdateAsync(int id, ProductUpdateRequest req, int? storeScope)
+    public async Task<ServiceResult<Product>> UpdateAsync(int id, ProductUpdateRequest req, int? storeScope)
     {
         var product = await WithRecipe(Visible(storeScope)).FirstOrDefaultAsync(p => p.Id == id);
         if (product is null)
-            return ProductResult.Fail(ProductStatus.NotFound);
+            return ServiceResult<Product>.Fail(ResultStatus.NotFound);
         if (!CanChangeDefinition(product, storeScope))
-            return ProductResult.Fail(ProductStatus.Forbidden, "總部商品的名稱與配方只能由總部修改；門市可以調整售價與上下架");
+            return ServiceResult<Product>.Fail(ResultStatus.Forbidden, "總部商品的名稱與配方只能由總部修改；門市可以調整售價與上下架");
 
         // 樂觀鎖第一道檢查：送來的版本與資料庫目前的版本不同 → 期間已被別人修改
         if (!product.RowVersion.SequenceEqual(req.RowVersion!))
-            return ProductResult.Fail(ProductStatus.Conflict, ConcurrentEditMessage);
+            return ServiceResult<Product>.Fail(ResultStatus.Conflict, ConcurrentEditMessage);
 
         // 第二道檢查：以「前端當時看到的版本」作為比對值，寫入時產生 UPDATE … WHERE RowVersion = @原始值，
         // 擋下「讀取之後、寫入之前」剛好被別人修改的情況（與 IngredientsController.Update 相同做法）
@@ -91,11 +74,11 @@ public class ProductService(AppDbContext db)
     }
 
     /// <summary>調整門市設定（售價、上下架）：店長對總部商品也能做，只更新有提供的欄位</summary>
-    public async Task<ProductResult> UpdateStoreSettingsAsync(int id, ProductStoreSettingsRequest req, int? storeScope)
+    public async Task<ServiceResult<Product>> UpdateStoreSettingsAsync(int id, ProductStoreSettingsRequest req, int? storeScope)
     {
         var product = await Visible(storeScope).FirstOrDefaultAsync(p => p.Id == id);
         if (product is null)
-            return ProductResult.Fail(ProductStatus.NotFound);
+            return ServiceResult<Product>.Fail(ResultStatus.NotFound);
 
         if (req.Price is decimal price) product.Price = price;
         if (req.IsActive is bool isActive) product.IsActive = isActive;
@@ -108,23 +91,23 @@ public class ProductService(AppDbContext db)
     /// <summary>
     /// 刪除商品。已有出餐紀錄的商品不能刪除（只能下架），否則出餐報表會出現「找不到的商品」。
     /// </summary>
-    public async Task<ProductResult> DeleteAsync(int id, int? storeScope)
+    public async Task<ServiceResult<Product>> DeleteAsync(int id, int? storeScope)
     {
         var product = await Visible(storeScope).FirstOrDefaultAsync(p => p.Id == id);
         if (product is null)
-            return ProductResult.Fail(ProductStatus.NotFound);
+            return ServiceResult<Product>.Fail(ResultStatus.NotFound);
         if (!CanChangeDefinition(product, storeScope))
-            return ProductResult.Fail(ProductStatus.Forbidden, "總部商品只能由總部刪除；門市可以改為下架");
+            return ServiceResult<Product>.Fail(ResultStatus.Forbidden, "總部商品只能由總部刪除；門市可以改為下架");
 
         // 第一道防線：先檢查，回傳清楚的原因；第二道防線是 ServeRecords 外鍵（見 TrySaveAsync）
         if (await db.ServeRecords.AnyAsync(r => r.ProductId == id))
-            return ProductResult.Fail(ProductStatus.Conflict, HasServeRecordsMessage);
+            return ServiceResult<Product>.Fail(ResultStatus.Conflict, HasServeRecordsMessage);
 
         db.Products.Remove(product);   // 配方項目由資料庫的 CASCADE 一併刪除
         if (await TrySaveAsync(id) is { } failure)
             return failure;
 
-        return ProductResult.Ok(product);
+        return ServiceResult<Product>.Ok(product);
     }
 
     // ---------- 內部方法 ----------
@@ -138,17 +121,17 @@ public class ProductService(AppDbContext db)
         storeScope is null || product.Source == ProductSource.StoreExclusive;
 
     /// <summary>新增與修改共用：驗證後寫入名稱與配方</summary>
-    private async Task<ProductResult> ApplyDefinitionAsync(Product product, ProductDefinitionRequest req)
+    private async Task<ServiceResult<Product>> ApplyDefinitionAsync(Product product, ProductDefinitionRequest req)
     {
         var name = req.Name.Trim();
 
         // 先檢查名稱重複，回傳清楚的 409；資料庫的唯一索引是第二道防線（見 TrySaveAsync）
         if (await db.Products.AnyAsync(p => p.StoreId == product.StoreId && p.Name == name && p.Id != product.Id))
-            return ProductResult.Fail(ProductStatus.Conflict, DuplicateNameMessage);
+            return ServiceResult<Product>.Fail(ResultStatus.Conflict, DuplicateNameMessage);
 
         var recipeError = await ValidateRecipeAsync(req.Recipe, product.StoreId);
         if (recipeError is not null)
-            return ProductResult.Fail(ProductStatus.Invalid, recipeError);
+            return ServiceResult<Product>.Fail(ResultStatus.Invalid, recipeError);
 
         product.Name = name;
         SyncRecipe(product, req.Recipe);
@@ -162,10 +145,10 @@ public class ProductService(AppDbContext db)
     /// 寫入成功後重新查詢一次，載入配方中的食材名稱與單位，給 API 回應使用。
     /// 寫入與重新查詢之間若剛好被別人刪除，回傳 NotFound，而不是對 null 取值造成 500
     /// </summary>
-    private async Task<ProductResult> ReloadAsync(int productId) =>
+    private async Task<ServiceResult<Product>> ReloadAsync(int productId) =>
         await GetAsync(productId, storeScope: null) is { } product
-            ? ProductResult.Ok(product)
-            : ProductResult.Fail(ProductStatus.NotFound);
+            ? ServiceResult<Product>.Ok(product)
+            : ServiceResult<Product>.Fail(ResultStatus.NotFound);
 
     private const string DuplicateNameMessage = "同一家門市已有相同名稱的商品";
     private const string InvalidIngredientMessage = "配方中有食材不存在或不屬於此門市";
@@ -181,7 +164,7 @@ public class ProductService(AppDbContext db)
     /// 只攔截下列情況，其他錯誤（逾時、死結、程式錯誤）照常往外拋並留下紀錄，不會被誤報成錯誤的原因。
     /// 每一種情況都有對應的測試（tests/InventoryApi.Tests/RaceConditionTests.cs）。
     /// </remarks>
-    private async Task<ProductResult?> TrySaveAsync(int productId)
+    private async Task<ServiceResult<Product>?> TrySaveAsync(int productId)
     {
         try
         {
@@ -195,35 +178,35 @@ public class ProductService(AppDbContext db)
             // 商品本身被刪除 → 404；商品還在（被別人修改）→ 409，請使用者重新整理
             db.ChangeTracker.Clear();
             if (productId == 0)
-                return ProductResult.Fail(ProductStatus.Conflict, ConcurrentEditMessage);
+                return ServiceResult<Product>.Fail(ResultStatus.Conflict, ConcurrentEditMessage);
             return await db.Products.AnyAsync(p => p.Id == productId)
-                ? ProductResult.Fail(ProductStatus.Conflict, ConcurrentEditMessage)
-                : ProductResult.Fail(ProductStatus.NotFound);
+                ? ServiceResult<Product>.Fail(ResultStatus.Conflict, ConcurrentEditMessage)
+                : ServiceResult<Product>.Fail(ResultStatus.NotFound);
         }
         catch (DbUpdateException ex) when (ex.IsViolationOf(AppDbContext.UxProductStoreName))
         {
             // 名稱檢查通過後，剛好有人建立了同名商品
-            return ProductResult.Fail(ProductStatus.Conflict, DuplicateNameMessage);
+            return ServiceResult<Product>.Fail(ResultStatus.Conflict, DuplicateNameMessage);
         }
         catch (DbUpdateException ex) when (ex.IsViolationOf(AppDbContext.FkRecipeItemProduct))
         {
             // 修改配方時，商品剛好被刪除（只新增配方項目時，寫入的只有 INSERT，會撞上這個外鍵）
-            return ProductResult.Fail(ProductStatus.NotFound);
+            return ServiceResult<Product>.Fail(ResultStatus.NotFound);
         }
         catch (DbUpdateException ex) when (ex.IsViolationOf(AppDbContext.FkRecipeItemIngredient))
         {
             // 配方檢查通過後，配方要用的食材剛好被刪除
-            return ProductResult.Fail(ProductStatus.Invalid, InvalidIngredientMessage);
+            return ServiceResult<Product>.Fail(ResultStatus.Invalid, InvalidIngredientMessage);
         }
         catch (DbUpdateException ex) when (ex.IsViolationOf(AppDbContext.UxRecipeItemProductIngredient))
         {
             // 兩人同時修改同一個商品的配方，並加入了同一種食材
-            return ProductResult.Fail(ProductStatus.Conflict, ConcurrentEditMessage);
+            return ServiceResult<Product>.Fail(ResultStatus.Conflict, ConcurrentEditMessage);
         }
         catch (DbUpdateException ex) when (ex.IsViolationOf(AppDbContext.FkServeRecordProduct))
         {
             // 刪除前的「沒有出餐紀錄」檢查通過後，剛好有人出餐
-            return ProductResult.Fail(ProductStatus.Conflict, HasServeRecordsMessage);
+            return ServiceResult<Product>.Fail(ResultStatus.Conflict, HasServeRecordsMessage);
         }
     }
 

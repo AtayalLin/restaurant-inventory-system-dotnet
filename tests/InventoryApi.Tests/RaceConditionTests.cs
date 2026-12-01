@@ -57,7 +57,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
 
         var result = await new ProductService(db).CreateAsync(NewRequest(name), storeScope: HeadStoreId);
 
-        Assert.Equal(ProductStatus.Conflict, result.Status);
+        Assert.Equal(ResultStatus.Conflict, result.Status);
     }
 
     [Fact]
@@ -74,7 +74,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
 
         var result = await new ProductService(db).DeleteAsync(productId, storeScope: HeadStoreId);
 
-        Assert.Equal(ProductStatus.Conflict, result.Status);
+        Assert.Equal(ResultStatus.Conflict, result.Status);
         await using var check = fx.CreateContext();
         Assert.True(await check.Products.AnyAsync(p => p.Id == productId));
     }
@@ -92,7 +92,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         var result = await new ProductService(db).UpdateAsync(productId,
             await NewUpdateAsync(productId, UniqueName(), newIngredientId), storeScope: HeadStoreId);
 
-        Assert.Equal(ProductStatus.Invalid, result.Status);
+        Assert.Equal(ResultStatus.Invalid, result.Status);
     }
 
     [Fact]
@@ -111,7 +111,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         var result = await new ProductService(db).UpdateAsync(productId,
             await NewUpdateAsync(productId, UniqueName(), Cabbage, newIngredientId), storeScope: HeadStoreId);
 
-        Assert.Equal(ProductStatus.Conflict, result.Status);
+        Assert.Equal(ResultStatus.Conflict, result.Status);
     }
 
     [Fact]
@@ -125,7 +125,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         var result = await new ProductService(db).UpdateStoreSettingsAsync(productId,
             new ProductStoreSettingsRequest { IsActive = false }, storeScope: HeadStoreId);
 
-        Assert.Equal(ProductStatus.NotFound, result.Status);
+        Assert.Equal(ResultStatus.NotFound, result.Status);
     }
 
     [Fact]
@@ -147,7 +147,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
             RowVersion = await GetRowVersionAsync(productId),
         }, storeScope: HeadStoreId);
 
-        Assert.Equal(ProductStatus.NotFound, result.Status);
+        Assert.Equal(ResultStatus.NotFound, result.Status);
     }
 
     [Fact]
@@ -214,7 +214,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         var result = await new ProductService(db).UpdateStoreSettingsAsync(productId,
             new ProductStoreSettingsRequest { Price = 77 }, storeScope: HeadStoreId);
 
-        Assert.Equal(ProductStatus.NotFound, result.Status);
+        Assert.Equal(ResultStatus.NotFound, result.Status);
     }
 
     // ---------- 測試輔助 ----------
@@ -321,7 +321,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
     {
         await using var db = fx.CreateContext();
         var result = await new ProductService(db).CreateAsync(NewRequest(UniqueName()), storeScope: HeadStoreId);
-        return result.Product!.Id;
+        return result.Value!.Id;
     }
 
     private async Task SetCabbageStockAsync(decimal stock)

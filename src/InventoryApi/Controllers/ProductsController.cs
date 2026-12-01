@@ -18,7 +18,7 @@ namespace InventoryApi.Controllers;
 [ApiController]
 [Route("api/products")]
 [Authorize]
-public class ProductsController(ProductService products) : ControllerBase
+public class ProductsController(ProductService products) : ApiControllerBase
 {
     // GET /api/products：列出可見的商品與配方（三種角色都可以）
     [HttpGet]
@@ -69,17 +69,4 @@ public class ProductsController(ProductService products) : ControllerBase
         var result = await products.DeleteAsync(id, User.GetStoreScope());
         return ToActionResult(result, _ => NoContent());
     }
-
-    /// <summary>把 Service 的結果狀態轉成 HTTP 回應；錯誤一律使用 ProblemDetails 格式</summary>
-    private IActionResult ToActionResult(ProductResult result, Func<Models.Product, IActionResult> onSuccess) =>
-        result.Status switch
-        {
-            ProductStatus.Success => onSuccess(result.Product!),
-            ProductStatus.NotFound => NotFound(),
-            // 用 Problem(403) 而不是 Forbid()：Forbid() 會交給認證機制處理，無法附上原因說明
-            ProductStatus.Forbidden => Problem(statusCode: 403, title: result.Error),
-            ProductStatus.Invalid => Problem(statusCode: 400, title: result.Error),
-            ProductStatus.Conflict => Problem(statusCode: 409, title: result.Error),
-            _ => throw new InvalidOperationException($"未處理的狀態：{result.Status}"),
-        };
 }
