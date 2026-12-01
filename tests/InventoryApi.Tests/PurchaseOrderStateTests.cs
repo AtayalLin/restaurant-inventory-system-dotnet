@@ -88,6 +88,7 @@ public class PurchaseOrderStateTests
 
         Assert.Null(error);
         Assert.Equal((Pending, ManagerId, Now), (order.Status, order.UpdatedByUserId, order.UpdatedAt));
+        Assert.Equal(Now, order.SubmittedAt);   // 修改等於重新送出：本週累計以這個時間歸週
     }
 
     [Fact]

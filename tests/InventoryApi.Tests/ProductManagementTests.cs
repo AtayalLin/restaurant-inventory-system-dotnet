@@ -237,8 +237,12 @@ public class ProductManagementTests(DatabaseFixture db, ApiFactory api)
         var duplicated = await manager1.PostAsJsonAsync("/api/products",
             NewProduct() with { Recipe = [new(Cabbage, 10), new(Cabbage, 20)] });
 
+        var nullRecipe = await manager1.PostAsJsonAsync("/api/products",
+            new { name = UniqueName(), price = 10m, recipe = (object[]?)null });   // 配方本身為 null（不能變成 500）
+
         Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, nullItem.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, nullRecipe.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, duplicated.StatusCode);
     }
 

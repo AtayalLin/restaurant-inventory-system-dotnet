@@ -3,8 +3,8 @@ using InventoryApi.Models;
 
 namespace InventoryApi.Dtos;
 
-/// <summary>建立叫貨單（POST /api/purchase-orders）：備註與品項。門市由 Token 決定，不接受前端指定</summary>
-public class PurchaseOrderRequest
+/// <summary>叫貨單的內容（建立與修改共用）：備註與品項</summary>
+public class PurchaseOrderContent
 {
     [MaxLength(200)]
     public string? Note { get; set; }
@@ -14,8 +14,16 @@ public class PurchaseOrderRequest
     public List<PurchaseOrderLineRequest> Lines { get; set; } = [];
 }
 
-/// <summary>修改叫貨單（PUT /api/purchase-orders/{id}）：內容＋讀取時的版本號</summary>
-public class PurchaseOrderUpdateRequest : PurchaseOrderRequest
+/// <summary>建立叫貨單（POST /api/purchase-orders）：內容＋門市</summary>
+public class PurchaseOrderRequest : PurchaseOrderContent
+{
+    // 門市：店長一律以 Token 的門市為準，送來的值會被忽略（防止偽造）；
+    // 老闆管理多家門市，建單時必須指定（PR 2-3）。只有建立時有這個欄位：叫貨單建立後不能搬到別家門市
+    public int? StoreId { get; set; }
+}
+
+/// <summary>修改叫貨單（PUT /api/purchase-orders/{id}）：內容＋讀取時的版本號（門市不能修改）</summary>
+public class PurchaseOrderUpdateRequest : PurchaseOrderContent
 {
     [Required(ErrorMessage = "修改時必須提供 rowVersion")]
     public byte[]? RowVersion { get; set; }
@@ -53,6 +61,8 @@ public record UserStamp(int UserId, string Username, DateTime At);
 public record PurchaseOrderResponse(
     int Id, int StoreId, string Status, string? Note,
     UserStamp Created, UserStamp? Updated, UserStamp? Approved, UserStamp? Cancelled, string? CancelReason,
+    string ApprovalLevel,    // Manager＝店長可以自行核准；Owner＝需要老闆核准（PR 2-3）
+    string? ApprovalReason,  // 判斷理由，含金額與上限：員工看不到（null）
     List<PurchaseOrderLineResponse> Lines,
     decimal? TotalAmount,
     List<string> Warnings,   // 例如「高麗菜 叫貨 1000g，低於最低訂購量 3000g」；只有還能修改的單才提醒
@@ -82,7 +92,9 @@ public record PurchaseOrderResponse(
             Stamp(o.UpdatedByUserId, o.UpdatedBy, o.UpdatedAt),
             Stamp(o.ApprovedByUserId, o.ApprovedBy, o.ApprovedAt),
             Stamp(o.CancelledByUserId, o.CancelledBy, o.CancelledAt),
-            o.CancelReason, lines, total, warnings, o.RowVersion);
+            o.CancelReason,
+            o.ApprovalLevel.ToString(), canSeeCost ? o.ApprovalReason : null,
+            lines, total, warnings, o.RowVersion);
     }
 
     /// <summary>金額四捨五入到小數 2 位（顯示用）；核准規則（PR 2-3）會用未四捨五入的精確值判斷</summary>

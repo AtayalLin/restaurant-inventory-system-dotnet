@@ -22,6 +22,7 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 builder.Services.AddScoped<InventoryService>();
 builder.Services.AddScoped<ProductService>();         // 商品與配方管理（PR 2-1）
 builder.Services.AddScoped<PurchaseOrderService>();   // 叫貨單（PR 2-2）
+builder.Services.AddScoped<ApprovalPolicyService>();  // 核准規則（PR 2-3）
 
 // ---------- 認證：JWT ----------
 

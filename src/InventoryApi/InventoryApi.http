@@ -271,3 +271,53 @@ Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "reason": "供應商缺貨" }
+
+### ==================== 核准規則與系統設定（PR 2-3） ====================
+# 規則：核准只看金額；老闆設定規則（可一次套用多家門市），店長在規則內自行核准，超過就要老闆核准
+# 請依序執行：27 → 28 → 29 → 30
+
+### 27. 查看系統設定（所有登入者都可以；預設 ownerCanCreatePurchaseOrders = true，單店小餐廳的老闆可以直接叫貨）
+GET {{host}}/api/settings
+Authorization: Bearer {{token}}
+
+### 27-1. 老闆直接叫貨（應回 201，status = Approved：老闆本身就是核准者）
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "storeId": 1, "lines": [ { "ingredientId": 1, "quantity": 3000 } ] }
+
+### 28. 老闆替總店設定平常規則：單張上限 500 元、每週累計上限 800 元（應回 201）
+# 一次套用多家門市：storeIds 填多個門市即可。注意：這會改變第 24、25 個請求的結果（總店有了規則）
+POST {{host}}/api/approval-policies
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "storeIds": [ 1 ], "name": "總店平常規則", "maxOrderAmount": 500, "maxWeeklyAmount": 800 }
+
+### 29. 店長叫 3000g 高麗菜（150 元，規則內：應回 201，approvalLevel = Manager），之後店長可以自己核准
+# @name withinPolicy
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 1, "quantity": 3000 } ] }
+
+### 29-1. 店長自行核准規則內的單（應回 200）
+POST {{host}}/api/purchase-orders/{{withinPolicy.response.body.id}}/approve
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "rowVersion": "{{withinPolicy.response.body.rowVersion}}" }
+
+### 30. 店長叫 3000g 豬肉片（840 元，超過單張上限 500 元：approvalLevel = Owner，approvalReason 說明原因）
+# 店長按核准會回 403，只有老闆能核准
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 2, "quantity": 3000 } ] }
+
+### 31. 列出核准規則（老闆看全部；店長只看得到自己門市，而且不能修改）
+GET {{host}}/api/approval-policies
+Authorization: Bearer {{token}}

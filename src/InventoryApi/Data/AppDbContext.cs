@@ -17,6 +17,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public const string UxRecipeItemProductIngredient = "IX_RecipeItems_ProductId_IngredientId";
     public const string FkPurchaseOrderLineIngredient = "FK_PurchaseOrderLines_Ingredients_IngredientId";
     public const string UxPurchaseOrderLineIngredient = "IX_PurchaseOrderLines_PurchaseOrderId_IngredientId";
+    public const string UxDefaultPolicyPerStore = "IX_StoreApprovalPolicies_StoreId_Default";
 
     public DbSet<Store> Stores => Set<Store>();
     public DbSet<AppUser> Users => Set<AppUser>();
@@ -27,6 +28,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<ServeRecord> ServeRecords => Set<ServeRecord>();
     public DbSet<PurchaseOrder> PurchaseOrders => Set<PurchaseOrder>();
     public DbSet<PurchaseOrderLine> PurchaseOrderLines => Set<PurchaseOrderLine>();
+    public DbSet<StoreApprovalPolicy> ApprovalPolicies => Set<StoreApprovalPolicy>();
+    public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
 
     /// <summary>全域慣例：所有 DateTime（含 DateTime?）欄位一律以 UTC 讀寫，API 輸出的時間才會帶「Z」</summary>
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
@@ -85,6 +88,58 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
             // 最常見的查詢是「某門市待核准的單」；StoreId 是第一欄，外鍵查詢也能使用這個索引
             order.HasIndex(o => new { o.StoreId, o.Status });
+
+            // 本週累計（防拆單）依「門市＋最後送出時間」查範圍；這個查詢在門市鎖裡執行，必須走索引（PR 2-3）
+            order.HasIndex(o => new { o.StoreId, o.SubmittedAt });
+
+            // 核准層級（PR 2-3）：存成字串並以 CHECK 約束限定兩種值
+            order.Property(o => o.ApprovalLevel).HasConversion<string>().HasMaxLength(20);
+            order.ToTable(t => t.HasCheckConstraint("CK_PurchaseOrders_ApprovalLevel",
+                $"[ApprovalLevel] IN ('{ApprovalLevel.Manager}', '{ApprovalLevel.Owner}')"));
+
+            // 套用的規則：規則採軟刪除（見 StoreApprovalPolicy.DeletedAt），永遠不會真的刪除，所以用 Restrict
+            order.HasOne<StoreApprovalPolicy>().WithMany().HasForeignKey(o => o.AppliedPolicyId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // ---------- 核准規則與系統設定（PR 2-3） ----------
+
+        modelBuilder.Entity<StoreApprovalPolicy>(policy =>
+        {
+            policy.ToTable("StoreApprovalPolicies", t =>
+            {
+                // 資料庫層再擋一次：起訖日期要嘛都沒有（平常規則），要嘛都有且開始不晚於結束
+                t.HasCheckConstraint("CK_StoreApprovalPolicies_Period",
+                    "([StartDate] IS NULL AND [EndDate] IS NULL) OR " +
+                    "([StartDate] IS NOT NULL AND [EndDate] IS NOT NULL AND [StartDate] <= [EndDate])");
+                t.HasCheckConstraint("CK_StoreApprovalPolicies_Amounts",
+                    "[MaxOrderAmount] >= 0 AND ([MaxWeeklyAmount] IS NULL OR [MaxWeeklyAmount] >= [MaxOrderAmount])");
+                t.HasCheckConstraint("CK_StoreApprovalPolicies_Tolerance",
+                    "[OverReceiptTolerancePercent] BETWEEN 0 AND 100");
+            });
+
+            policy.HasOne<Store>().WithMany().HasForeignKey(p => p.StoreId).OnDelete(DeleteBehavior.Restrict);
+            policy.HasOne<AppUser>().WithMany().HasForeignKey(p => p.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            policy.HasOne<AppUser>().WithMany().HasForeignKey(p => p.UpdatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            policy.HasOne<AppUser>().WithMany().HasForeignKey(p => p.DeletedByUserId).OnDelete(DeleteBehavior.Restrict);
+
+            // 軟刪除：所有查詢自動排除已刪除的規則（全域查詢篩選），不會有哪個查詢忘了加條件
+            policy.HasQueryFilter(p => p.DeletedAt == null);
+
+            // 每家門市最多一條「有效的」平常規則：篩選索引只涵蓋沒有期間、也沒被刪除的資料列，資料庫層保證不會出現兩條。
+            // （活動期間不重疊無法用索引表達，由程式在門市鎖內檢查，見 ApprovalPolicyService）
+            policy.HasIndex(p => p.StoreId).IsUnique()
+                .HasFilter("[StartDate] IS NULL AND [DeletedAt] IS NULL").HasDatabaseName(UxDefaultPolicyPerStore);
+
+            // 建單時要查「這家門市的所有規則（含活動規則）」；上面的篩選索引只涵蓋平常規則，用不到，另外建一般索引
+            policy.HasIndex(p => new { p.StoreId, p.StartDate });
+        });
+
+        modelBuilder.Entity<SystemSetting>(setting =>
+        {
+            setting.HasOne<AppUser>().WithMany().HasForeignKey(s => s.UpdatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            // 預設值以「單店的小餐廳不用改任何設定就能使用」為原則（設計文件 3.7）
+            setting.HasData(new SystemSetting { Id = SystemSetting.SingletonId, OwnerCanCreatePurchaseOrders = true });
         });
 
         modelBuilder.Entity<PurchaseOrderLine>(line =>

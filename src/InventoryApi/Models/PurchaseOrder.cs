@@ -28,6 +28,11 @@ public class PurchaseOrder
     public AppUser? CreatedBy { get; set; }
     public DateTime CreatedAt { get; set; }
 
+    // 最後送出時間：建立或修改（修改等於重新送出）的時間，用來計算「本週累計」（防拆單）。
+    // 獨立成一個欄位並建立索引，而不是在查詢裡寫 UpdatedAt ?? CreatedAt：那種條件用不到索引，
+    // 會掃描整個門市的歷史單據，而這個查詢是在門市鎖裡執行的，掃描越久、其他人等越久
+    public DateTime SubmittedAt { get; set; }
+
     public int? UpdatedByUserId { get; set; }         // 最後一次修改
     public AppUser? UpdatedBy { get; set; }
     public DateTime? UpdatedAt { get; set; }
@@ -42,6 +47,22 @@ public class PurchaseOrder
 
     [MaxLength(200)]
     public string? CancelReason { get; set; }
+
+    // ---------- 核准判斷（PR 2-3）：建單或修改時依核准規則判斷後固定下來 ----------
+
+    // 誰可以核准：Manager＝店長可以自行核准；Owner＝只有老闆能核准。
+    // 判斷結果固定在單據上：老闆事後改規則，不會讓已送出的單據結果改變
+    public ApprovalLevel ApprovalLevel { get; set; } = ApprovalLevel.Owner;
+
+    // 判斷理由（例如「金額 8,200 元超過單張上限 5,000 元（平常規則）」），稽核時查得到依據。
+    // 理由裡寫了當時的上限數值，所以規則之後被修改或刪除，仍看得出當時是依什麼判斷的
+    [MaxLength(500)]
+    public string? ApprovalReason { get; set; }
+
+    // 套用的規則；沒有規則或老闆直接建立時為 null。
+    // 規則採軟刪除（StoreApprovalPolicy.DeletedAt），這個參照一直保留，不會因為刪除規則而被清空。
+    // 注意：規則有全域查詢篩選（排除已刪除），要查已刪除的規則內容時需使用 IgnoreQueryFilters()
+    public int? AppliedPolicyId { get; set; }
 
     public List<PurchaseOrderLine> Lines { get; set; } = [];
 
@@ -95,6 +116,7 @@ public class PurchaseOrder
         }
         UpdatedByUserId = userId;
         UpdatedAt = now;
+        SubmittedAt = now;   // 修改等於重新送出
         return null;
     }
 

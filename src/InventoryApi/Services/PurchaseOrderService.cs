@@ -2,17 +2,20 @@ using InventoryApi.Data;
 using InventoryApi.Dtos;
 using InventoryApi.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace InventoryApi.Services;
 
 /// <summary>
-/// 叫貨單的業務邏輯（PR 2-2）：建立、修改、核准、取消、查詢。
+/// 叫貨單的業務邏輯（PR 2-2、2-3）：建立、修改、核准、取消、查詢。
 /// </summary>
 /// <remarks>
 /// 分工：
 /// - 狀態轉換規則在 PurchaseOrder 的方法裡（Approve、Cancel、BeginRevision），這裡只負責呼叫
+/// - 核准層級的判斷邏輯在 ApprovalPolicyEvaluator；這裡負責取出規則、計算金額與本週累計
 /// - 這裡負責：門市範圍、品項驗證（含最低訂購量）、樂觀鎖比對、寫入與資料庫錯誤的轉換
-/// 角色限制（誰能建單、誰能核准）由 Controller 的 [Authorize(Roles)] 負責。
+/// 角色限制（員工不能建單、核准）由 Controller 的 [Authorize(Roles)] 負責；
+/// 「老闆能否建單」「店長能否核准這張單」屬於業務規則，在這裡判斷。
 /// storeScope 的意義與其他 Service 相同：null＝老闆（不限門市），數字＝只能存取該門市。
 /// </remarks>
 public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
@@ -33,35 +36,54 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
     public Task<PurchaseOrder?> GetAsync(int id, int? storeScope) =>
         WithDetails(Visible(storeScope)).AsNoTracking().FirstOrDefaultAsync(o => o.Id == id);
 
-    /// <summary>建立叫貨單（店長）。單價在建單當下從食材複製過來</summary>
-    public async Task<ServiceResult<PurchaseOrder>> CreateAsync(PurchaseOrderRequest req, int storeId, int userId)
+    /// <summary>
+    /// 建立叫貨單。單價在建單當下從食材複製過來，並依核准規則判斷核准層級後固定下來。
+    /// 老闆建單（系統設定允許時）直接視為已核准：老闆本身就是核准者
+    /// </summary>
+    /// <param name="storeId">門市：店長傳入 Token 的門市；老闆傳入請求指定的門市（可能為 null）</param>
+    public async Task<ServiceResult<PurchaseOrder>> CreateAsync(PurchaseOrderRequest req, int? storeId, int userId, bool byOwner)
     {
+        // 先檢查「能不能建單」，再檢查「門市有沒有填」：系統不允許老闆建單時，直接告訴老闆，
+        // 而不是先要求補上門市、補了之後才說不行
+        if (byOwner && await OwnerBlockedMessageAsync() is { } blocked)
+            return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Forbidden, blocked);
+        if (storeId is null)
+            return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Invalid, "老闆建立叫貨單時必須指定 storeId");
+        if (!await db.Stores.AnyAsync(s => s.Id == storeId))
+            return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Invalid, "指定的門市不存在");
+
         var order = new PurchaseOrder
         {
-            StoreId = storeId,
+            StoreId = storeId.Value,
             Status = PurchaseOrderStatus.Pending,
             Note = NormalizeNote(req.Note),
             CreatedByUserId = userId,
             CreatedAt = Now,
+            SubmittedAt = Now,
         };
 
         if (await ApplyLinesAsync(order, req.Lines) is { } lineError)
             return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Invalid, lineError);
 
         db.PurchaseOrders.Add(order);
-        if (await TrySaveAsync() is { } failure)
+        if (await DecideAndSaveAsync(order, userId, byOwner) is { } failure)
             return failure;
         return await ReloadAsync(order.Id);
     }
 
     /// <summary>
-    /// 修改叫貨單（店長）：品項整份取代，單價重新取當下的值。已核准的單修改後退回待核准
+    /// 修改叫貨單：品項整份取代，單價重新取當下的值，並重新判斷核准層級（修改等於重新送出）。
+    /// 已核准的單修改後退回待核准；老闆修改則直接核准
     /// </summary>
-    public async Task<ServiceResult<PurchaseOrder>> UpdateAsync(int id, PurchaseOrderUpdateRequest req, int storeId, int userId)
+    public async Task<ServiceResult<PurchaseOrder>> UpdateAsync(int id, PurchaseOrderUpdateRequest req,
+        int? storeScope, int userId, bool byOwner)
     {
-        var order = await Visible(storeId).Include(o => o.Lines).FirstOrDefaultAsync(o => o.Id == id);
+        // 先確認單據存在再檢查權限：不存在的單回 404，不能讓前端誤以為單據存在、只是沒有權限
+        var order = await Visible(storeScope).Include(o => o.Lines).FirstOrDefaultAsync(o => o.Id == id);
         if (order is null)
             return ServiceResult<PurchaseOrder>.Fail(ResultStatus.NotFound);
+        if (byOwner && await OwnerBlockedMessageAsync() is { } blocked)
+            return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Forbidden, blocked);
 
         // 先檢查狀態再檢查版本：已取消的單，告訴使用者「已取消不能修改」比「被別人改過」更有幫助
         if (order.BeginRevision(userId, Now) is { } stateError)
@@ -81,16 +103,17 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
         if (await ApplyLinesAsync(order, req.Lines) is { } lineError)
             return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Invalid, lineError);
 
-        if (await TrySaveAsync() is { } failure)
+        if (await DecideAndSaveAsync(order, userId, byOwner) is { } failure)
             return failure;
         return await ReloadAsync(order.Id);
     }
 
     /// <summary>
     /// 核准：必須帶檢視時的版本號，核准的就是自己看到的內容。
+    /// 店長只能核准「規則內」（核准層級為 Manager）的單；老闆可以核准所有的單。
     /// 核准時重新檢查「強制最低訂購量」：總部可能在建單之後才改成強制，核准後就會送給供應商
     /// </summary>
-    public async Task<ServiceResult<PurchaseOrder>> ApproveAsync(int id, byte[] rowVersion, int? storeScope, int userId)
+    public async Task<ServiceResult<PurchaseOrder>> ApproveAsync(int id, byte[] rowVersion, int? storeScope, int userId, bool byOwner)
     {
         var order = await Visible(storeScope)
             .Include(o => o.Lines).ThenInclude(l => l.Ingredient)
@@ -103,6 +126,10 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
         if (!order.RowVersion.SequenceEqual(rowVersion))
             return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Conflict,
                 "叫貨單在您檢視之後已被修改，請重新檢視內容後再核准");
+
+        // 超出規則的單只有老闆能核准；把建單時記錄的理由告訴店長，店長才知道要找老闆、或怎麼調整
+        if (!byOwner && order.ApprovalLevel == ApprovalLevel.Owner)
+            return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Forbidden, $"這張叫貨單需要老闆核准：{order.ApprovalReason}");
 
         // 回 409（而不是建單時的 400）：請求本身沒有錯，是「單據目前的內容」不符合總部後來改變的規則
         var belowMinimum = EnforcedMinimumViolations(order.Lines.Select(l => (l.Ingredient!, l.OrderedQty)));
@@ -137,6 +164,97 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
     // ---------- 內部方法 ----------
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;   // 透過 TimeProvider 取得時間，測試時可替換
+
+    /// <summary>系統設定不允許老闆建單時（大型連鎖模式）回傳原因；允許時回傳 null</summary>
+    private async Task<string?> OwnerBlockedMessageAsync()
+    {
+        // 設定那一筆萬一不存在（例如被誤刪），採用模型的預設值，而不是讓每次建單都變成 500
+        var setting = await db.SystemSettings.AsNoTracking().SingleOrDefaultAsync(s => s.Id == SystemSetting.SingletonId)
+                      ?? new SystemSetting();
+        return setting.OwnerCanCreatePurchaseOrders ? null : "系統設定為「老闆不建立叫貨單」，請由店長建立或修改";
+    }
+
+    /// <summary>
+    /// 判斷核准層級並寫入；成功回傳 null。
+    /// </summary>
+    /// <remarks>
+    /// 店長送出時，以門市鎖包住「計算本週累計 → 判斷 → 寫入」：同一家門市的其他叫貨單要等這張寫入後才能判斷，
+    /// 否則同時送出的幾張單會讀到相同的累計，一起繞過每週上限（ApprovalPolicyTests 以同時送出重現過）。
+    /// 老闆送出時直接核准，不需要計算累計，也就不需要加鎖。
+    /// </remarks>
+    private async Task<ServiceResult<PurchaseOrder>?> DecideAndSaveAsync(PurchaseOrder order, int userId, bool byOwner)
+    {
+        IDbContextTransaction? transaction;
+        try
+        {
+            transaction = byOwner ? null : await StoreLock.BeginAsync(db, StoreLock.ApprovalOperation, [order.StoreId]);
+        }
+        catch (StoreBusyException ex)
+        {
+            return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Busy, ex.Message);   // 503，而不是未處理的 500
+        }
+        await using var _ = transaction;
+
+        await DecideApprovalAsync(order, userId, byOwner);
+        if (await TrySaveAsync() is { } failure)
+            return failure;   // 交易在離開時自動回滾並解鎖
+
+        if (transaction is not null)
+            await transaction.CommitAsync();
+        return null;
+    }
+
+    /// <summary>
+    /// 判斷核准層級，結果固定在單據上（設計文件 3.2）。
+    /// 老闆建立或修改：直接核准（老闆本身就是核准者，多按一次沒有控管意義）。
+    /// 店長建立或修改：依當天有效的規則判斷，可能是「店長可以自行核准」或「需要老闆核准」
+    /// </summary>
+    private async Task DecideApprovalAsync(PurchaseOrder order, int userId, bool byOwner)
+    {
+        if (byOwner)
+        {
+            order.ApprovalLevel = ApprovalLevel.Owner;
+            order.AppliedPolicyId = null;
+            order.ApprovalReason = "老闆建立或修改，直接核准";
+            order.Approve(userId, Now);   // 新單或 BeginRevision 之後，狀態一定是待核准
+            return;
+        }
+
+        var policies = await db.ApprovalPolicies.AsNoTracking().Where(p => p.StoreId == order.StoreId).ToListAsync();
+        var policy = ApprovalPolicyEvaluator.FindEffective(policies, TaipeiCalendar.ToTaipeiDate(Now));
+
+        // 用精確金額判斷，不用四捨五入後的顯示金額（RoundMoney）
+        var amount = order.Lines.Sum(l => l.OrderedQty * l.UnitCost);
+        var weekly = policy?.MaxWeeklyAmount is null ? 0m : await WeeklyManagerAmountAsync(order.StoreId, order.Id);
+
+        var decision = ApprovalPolicyEvaluator.Evaluate(policy, amount, weekly,
+            hasZeroCostLine: order.Lines.Any(l => l.UnitCost == 0));
+        order.ApprovalLevel = decision.Level;
+        order.AppliedPolicyId = decision.PolicyId;
+        order.ApprovalReason = decision.Reason;
+    }
+
+    /// <summary>
+    /// 本週（台灣時間週一到週日）這家門市「店長可以自行核准」、未取消的其他單據金額合計（防拆單）。
+    /// </summary>
+    /// <remarks>
+    /// - **包含還沒核准的單**：若只算已核准的，店長可以先一次建好幾張小單，每張建立時累計都是 0，全部判定為店長可核准
+    /// - 以「**最後送出時間**」（SubmittedAt：建立或最後一次修改的時間）歸週：核准層級是在送出時判斷的，
+    ///   若用建單時間，店長可以在週日建幾張小單、週一再改大，修改時其他單都算在上週，累計永遠是 0
+    /// - 這個查詢在門市鎖裡執行，所以用 (StoreId, SubmittedAt) 索引查詢範圍，不掃描整個門市的歷史單據
+    /// - 修改單據時排除這張單本身（excludeOrderId），避免重複計算
+    /// </remarks>
+    private Task<decimal> WeeklyManagerAmountAsync(int storeId, int excludeOrderId)
+    {
+        var (weekStart, weekEnd) = TaipeiCalendar.WeekRangeUtc(Now);
+        return db.PurchaseOrders
+            .Where(o => o.StoreId == storeId && o.Id != excludeOrderId
+                        && o.ApprovalLevel == ApprovalLevel.Manager
+                        && o.Status != PurchaseOrderStatus.Cancelled
+                        && o.SubmittedAt >= weekStart && o.SubmittedAt < weekEnd)
+            .SelectMany(o => o.Lines)
+            .SumAsync(l => l.OrderedQty * l.UnitCost);
+    }
 
     /// <summary>
     /// 驗證並寫入品項；不合法時回傳原因。規則：

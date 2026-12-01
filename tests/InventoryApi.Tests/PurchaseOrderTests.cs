@@ -67,16 +67,13 @@ public class PurchaseOrderTests(ApiFactory api)
     }
 
     [Fact]
-    public async Task 老闆與員工不能建立叫貨單_回傳403()
+    public async Task 員工不能建立叫貨單_回傳403()
     {
-        var boss = await api.CreateClientAsAsync("boss");
+        // 老闆能否建單由系統設定決定（PR 2-3，見 ApprovalPolicyTests）；員工一律不能建單
         var staff = await api.CreateClientAsAsync("staff1");
 
-        // 老闆（總部）只定規則與核准，不參與日常採購
-        var byBoss = await boss.PostAsJsonAsync("/api/purchase-orders", new OrderBody([new(Cabbage, 3000)]));
         var byStaff = await staff.PostAsJsonAsync("/api/purchase-orders", new OrderBody([new(Cabbage, 3000)]));
 
-        Assert.Equal(HttpStatusCode.Forbidden, byBoss.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, byStaff.StatusCode);
     }
 
@@ -90,6 +87,7 @@ public class PurchaseOrderTests(ApiFactory api)
 
         Assert.Equal(HttpStatusCode.BadRequest, await Post(new OrderBody([])));                                    // 沒有品項
         Assert.Equal(HttpStatusCode.BadRequest, await Post(new { lines = new object?[] { null } }));              // 含 null 項目
+        Assert.Equal(HttpStatusCode.BadRequest, await Post(new { lines = (object[]?)null }));                     // 品項清單為 null（不能變成 500）
         Assert.Equal(HttpStatusCode.BadRequest, await Post(new OrderBody([new(OtherStoreEgg, 100)])));            // 他店食材
         Assert.Equal(HttpStatusCode.BadRequest, await Post(new OrderBody([new(Cabbage, 3000), new(Cabbage, 10)]))); // 重複食材
         Assert.Equal(HttpStatusCode.BadRequest, await Post(new OrderBody([new(Cabbage, 0)])));                     // 數量為 0
@@ -219,9 +217,10 @@ public class PurchaseOrderTests(ApiFactory api)
     }
 
     [Fact]
-    public async Task 店長不能核准叫貨單_回傳403()
+    public async Task 門市沒有核准規則時_店長不能核准_回傳403()
     {
-        // 這個 PR 只有老闆能核准；「店長在規則內自行核准」在 PR 2-3 加入
+        // 總店（種子門市）沒有設定核准規則，一律需要老闆核准（PR 2-3）；
+        // 設定規則的測試都在各自的測試門市進行，不會改變這個前提（見 ApprovalPolicyTests）
         var order = await CreateOrderAsync();
         var manager1 = await api.CreateClientAsAsync("manager1");
 
@@ -285,7 +284,7 @@ public class PurchaseOrderTests(ApiFactory api)
     }
 
     [Fact]
-    public async Task 修改叫貨單_沒帶版本號回傳400_用舊版本號回傳409_老闆不能修改()
+    public async Task 修改叫貨單_沒帶版本號回傳400_用舊版本號回傳409_老闆修改後直接核准()
     {
         var order = await CreateOrderAsync();
         var manager1 = await api.CreateClientAsAsync("manager1");
@@ -303,7 +302,9 @@ public class PurchaseOrderTests(ApiFactory api)
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, byBoss.StatusCode);
+        // 老闆可以建單時（系統設定預設開啟）也可以修改；老闆本身就是核准者，修改後直接核准（PR 2-3）
+        Assert.Equal(HttpStatusCode.OK, byBoss.StatusCode);
+        Assert.Equal("Approved", (await byBoss.Content.ReadFromJsonAsync<OrderDto>())!.Status);
     }
 
     // ==================== 取消 ====================

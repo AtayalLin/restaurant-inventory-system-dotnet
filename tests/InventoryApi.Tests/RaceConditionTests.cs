@@ -230,7 +230,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
                 .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, PurchaseOrderStatus.Cancelled)));
 
         var result = await new PurchaseOrderService(db, TimeProvider.System)
-            .ApproveAsync(order.Id, order.RowVersion, storeScope: null, userId: BossUserId);
+            .ApproveAsync(order.Id, order.RowVersion, storeScope: null, userId: BossUserId, byOwner: true);
 
         Assert.Equal(ResultStatus.Conflict, result.Status);
         Assert.Equal(PurchaseOrderStatus.Cancelled, await GetPurchaseOrderStatusAsync(order.Id));   // 不會變成「已核准」
@@ -248,7 +248,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
 
         var result = await new PurchaseOrderService(db, TimeProvider.System).UpdateAsync(order.Id,
             new PurchaseOrderUpdateRequest { Lines = [new() { IngredientId = Cabbage, Quantity = 9000 }], RowVersion = order.RowVersion },
-            storeId: HeadStoreId, userId: ManagerUserId);
+            storeScope: HeadStoreId, userId: ManagerUserId, byOwner: false);
 
         // 若修改成功，老闆核准的就是他沒看過的數量；應該讓店長重新整理，看到「已核准」再決定要不要改
         Assert.Equal(ResultStatus.Conflict, result.Status);
@@ -265,7 +265,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
 
         var result = await new PurchaseOrderService(db, TimeProvider.System).CreateAsync(
             new PurchaseOrderRequest { Lines = [new() { IngredientId = ingredientId, Quantity = 10 }] },
-            storeId: HeadStoreId, userId: ManagerUserId);
+            storeId: HeadStoreId, userId: ManagerUserId, byOwner: false);
 
         Assert.Equal(ResultStatus.Invalid, result.Status);
     }
@@ -304,7 +304,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         await using var db = fx.CreateContext();
         var result = await new PurchaseOrderService(db, TimeProvider.System).CreateAsync(
             new PurchaseOrderRequest { Lines = [new() { IngredientId = Cabbage, Quantity = 3000 }] },
-            storeId: HeadStoreId, userId: ManagerUserId);
+            storeId: HeadStoreId, userId: ManagerUserId, byOwner: false);
         return result.Value!;
     }
 
