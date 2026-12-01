@@ -131,6 +131,8 @@ ipch/
 
 # Visual Studio Trace Files
 *.e2e
+# 例外：E2E 測試專案的資料夾名稱以 .E2E 結尾，在不分大小寫的檔案系統（Windows）會被上一行誤判為追蹤檔
+!tests/InventoryApi.E2E/
 
 # TFS 2012 Local Workspace
 $tf/

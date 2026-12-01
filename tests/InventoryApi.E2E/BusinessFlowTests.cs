@@ -1,0 +1,142 @@
+using System.Text.Json;
+using Microsoft.Playwright;
+
+namespace InventoryApi.E2E;
+
+/// <summary>
+/// 端對端測試：用 Playwright 呼叫真正啟動的 API，依照實際的使用情境把業務流程走完。
+/// </summary>
+/// <remarks>
+/// 每個測試是一個完整的情境，而不是單一規則（單一規則由 tests/InventoryApi.Tests 的整合測試逐條驗證）。
+/// 種子資料：高雄總店(1) 高麗菜(1) 單價 0.05/g；左營店(2) 雞蛋(101) 單價 6/顆。
+/// 帳號（密碼皆 Demo@1234）：boss＝老闆、manager1＝總店店長、staff1＝總店員工、manager2＝左營店店長。
+/// 只有「連鎖門市的核准流程」會在左營店設定核准規則；總店一律沒有規則，其他情境不受影響。
+/// </remarks>
+[Collection(E2ECollection.Name)]
+public class BusinessFlowTests(ApiServerFixture server)
+{
+    private const int HeadStore = 1, BranchStore = 2;
+    private const int Cabbage = 1, Egg = 101;
+
+    [Fact]
+    public async Task 未登入呼叫API_回傳401_且為ProblemDetails格式()
+    {
+        await using var anonymous = await server.AnonymousAsync();
+
+        var response = await anonymous.GetAsync("/api/purchase-orders");
+
+        Assert.Equal(401, response.Status);
+        Assert.StartsWith("application/problem+json", response.Headers["content-type"]);
+    }
+
+    [Fact]
+    public async Task 單店小餐廳_老闆直接向供應商叫貨_建立後直接核准()
+    {
+        // 系統設定「老闆可以建叫貨單」預設開啟：小餐廳不用設定任何規則就能使用
+        await using var boss = await server.LoginAsAsync("boss");
+
+        var created = await boss.PostAsync("/api/purchase-orders", Json(new
+        {
+            storeId = HeadStore,
+            note = "E2E：老闆直接叫貨",
+            lines = new[] { new { ingredientId = Cabbage, quantity = 3000 } },
+        }));
+
+        Assert.Equal(201, created.Status);
+        var order = await created.JsonBodyAsync();
+        Assert.Equal("Approved", order.GetProperty("status").GetString());
+        Assert.Equal("boss", order.GetProperty("approved").GetProperty("username").GetString());
+        Assert.Equal(150m, order.GetProperty("totalAmount").GetDecimal());   // 3000g × 0.05 元
+        Assert.EndsWith("Z", order.GetProperty("created").GetProperty("at").GetString());   // 時間帶 UTC 標記
+    }
+
+    [Fact]
+    public async Task 連鎖門市_老闆設定核准規則_店長在規則內自行核准_超過上限或拆單時轉給老闆()
+    {
+        await WeekBoundary.AvoidAsync();   // 拆單情境用到本週累計：避開台灣時間週一 00:00 的週界
+        await using var boss = await server.LoginAsAsync("boss");
+        await using var manager = await server.LoginAsAsync("manager2");
+
+        // 1. 老闆設定左營店的規則：單張上限 1,000 元、每週累計上限 1,500 元
+        var policy = await boss.PostAsync("/api/approval-policies", Json(new
+        {
+            storeIds = new[] { BranchStore }, name = "E2E 平常規則", maxOrderAmount = 1000, maxWeeklyAmount = 1500,
+        }));
+        Assert.Equal(201, policy.Status);
+
+        // 2. 店長叫 100 顆雞蛋（600 元）：規則內，自己核准
+        var small = await CreateOrderAsync(manager, Egg, 100);
+        Assert.Equal("Manager", small.GetProperty("approvalLevel").GetString());
+        Assert.Equal(200, (await ApproveAsync(manager, small)).Status);
+
+        // 3. 叫 200 顆（1,200 元）：超過單張上限，店長核准回 403，老闆核准成功
+        var large = await CreateOrderAsync(manager, Egg, 200);
+        Assert.Equal("Owner", large.GetProperty("approvalLevel").GetString());
+        Assert.Equal(403, (await ApproveAsync(manager, large)).Status);
+        Assert.Equal(200, (await ApproveAsync(boss, large)).Status);
+
+        // 4. 拆單：再叫 150 顆（900 元）本週累計 1,500 元，剛好在上限內；再叫 50 顆（300 元）就超過了
+        var withinWeekly = await CreateOrderAsync(manager, Egg, 150);
+        var overWeekly = await CreateOrderAsync(manager, Egg, 50);
+        Assert.Equal("Manager", withinWeekly.GetProperty("approvalLevel").GetString());
+        Assert.Equal("Owner", overWeekly.GetProperty("approvalLevel").GetString());
+        Assert.Contains("每週上限", overWeekly.GetProperty("approvalReason").GetString());
+    }
+
+    [Fact]
+    public async Task 商品與出餐_總部建立商品_店長出餐_有出餐紀錄不能刪除_下架後不能出餐()
+    {
+        await using var boss = await server.LoginAsAsync("boss");
+        await using var manager = await server.LoginAsAsync("manager1");
+
+        // 1. 總部替總店建立商品（配方：高麗菜 10g）
+        var product = await (await boss.PostAsync("/api/products", Json(new
+        {
+            name = $"E2E 高麗菜湯-{Guid.NewGuid():N}"[..20], price = 40, storeId = HeadStore,
+            recipe = new[] { new { ingredientId = Cabbage, quantity = 10 } },
+        }))).JsonBodyAsync();
+        var productId = product.GetProperty("id").GetInt32();
+
+        // 2. 店長出餐成功
+        Assert.Equal(200, (await manager.PostAsync($"/api/products/{productId}/serve", Json(new { quantity = 1 }))).Status);
+
+        // 3. 已有出餐紀錄：不能刪除，只能下架（報表才不會斷掉）
+        Assert.Equal(409, (await boss.DeleteAsync($"/api/products/{productId}")).Status);
+
+        // 4. 店長下架後，就不能再出餐
+        Assert.Equal(200, (await manager.PatchAsync($"/api/products/{productId}/store-settings", Json(new { isActive = false }))).Status);
+        Assert.Equal(404, (await manager.PostAsync($"/api/products/{productId}/serve", Json(new { quantity = 1 }))).Status);
+    }
+
+    [Fact]
+    public async Task 員工可以查看叫貨單_但看不到金額與核准理由()
+    {
+        await using var manager = await server.LoginAsAsync("manager1");
+        await using var staff = await server.LoginAsAsync("staff1");
+        var order = await CreateOrderAsync(manager, Cabbage, 3000);
+
+        var viewed = await (await staff.GetAsync($"/api/purchase-orders/{order.GetProperty("id").GetInt32()}")).JsonBodyAsync();
+
+        // 員工現場驗收需要知道叫了什麼；單價、金額、含金額的核准理由屬於財務資訊
+        Assert.Equal(3000m, viewed.GetProperty("lines")[0].GetProperty("orderedQty").GetDecimal());
+        Assert.Equal(JsonValueKind.Null, viewed.GetProperty("totalAmount").ValueKind);
+        Assert.Equal(JsonValueKind.Null, viewed.GetProperty("approvalReason").ValueKind);
+    }
+
+    // ---------- 測試輔助 ----------
+
+    private static APIRequestContextOptions Json(object body) => new() { DataObject = body };
+
+    /// <summary>店長建立叫貨單，確認建立成功並回傳內容</summary>
+    private static async Task<JsonElement> CreateOrderAsync(IAPIRequestContext manager, int ingredientId, decimal quantity)
+    {
+        var response = await manager.PostAsync("/api/purchase-orders",
+            Json(new { lines = new[] { new { ingredientId, quantity } } }));
+        Assert.Equal(201, response.Status);
+        return await response.JsonBodyAsync();
+    }
+
+    private static Task<IAPIResponse> ApproveAsync(IAPIRequestContext user, JsonElement order) =>
+        user.PostAsync($"/api/purchase-orders/{order.GetProperty("id").GetInt32()}/approve",
+            Json(new { rowVersion = order.GetProperty("rowVersion").GetString() }));
+}
