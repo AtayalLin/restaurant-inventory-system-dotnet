@@ -130,6 +130,47 @@ public class BusinessFlowTests(ApiServerFixture server)
     }
 
     [Fact]
+    public async Task 收貨入庫_員工分批收貨並拒收爛掉的部分_店長確認供應商不補後結案()
+    {
+        await using var boss = await server.LoginAsAsync("boss");
+        await using var manager = await server.LoginAsAsync("manager1");
+        await using var staff = await server.LoginAsAsync("staff1");
+
+        // 1. 店長新增食材（用新的食材，不影響其他情境）並叫貨 1,000g，老闆核准（總店沒有核准規則）
+        var ingredient = await (await manager.PostAsync("/api/ingredients", Json(new
+        {
+            name = $"E2E洋蔥-{Guid.NewGuid():N}"[..20], unit = "g", stock = 0, safetyStock = 0,
+        }))).JsonBodyAsync();
+        var ingredientId = ingredient.GetProperty("id").GetInt32();
+        var order = await CreateOrderAsync(manager, ingredientId, 1000);
+        var approved = await (await ApproveAsync(boss, order)).JsonBodyAsync();
+
+        // 2. 員工收貨：到了 700g，其中 100g 爛掉拒收 → 入庫 600g，狀態變成部分到貨
+        var receipt = await staff.PostAsync($"/api/purchase-orders/{order.GetProperty("id").GetInt32()}/receipts", Json(new
+        {
+            rowVersion = approved.GetProperty("rowVersion").GetString(),
+            lines = new[] { new { ingredientId, acceptedQty = 600, rejectedQty = 100, rejectReason = "外層爛掉" } },
+        }));
+        Assert.Equal(201, receipt.Status);
+        var receiptBody = await receipt.JsonBodyAsync();
+        Assert.Equal("PartiallyReceived", receiptBody.GetProperty("purchaseOrderStatus").GetString());
+        Assert.False(receiptBody.GetProperty("receivedByOrderer").GetBoolean());   // 下單與收貨由不同人負責
+
+        // 3. 庫存加了 600g；還有 400g 在途（拒收的 100g 供應商可以補送）
+        var afterReceipt = await (await manager.GetAsync($"/api/ingredients/{ingredientId}")).JsonBodyAsync();
+        Assert.Equal(600m, afterReceipt.GetProperty("stock").GetDecimal());
+        Assert.Equal(400m, afterReceipt.GetProperty("inTransitQty").GetDecimal());
+
+        // 4. 供應商說剩下的不補了：店長結案，未到的量不再算在途
+        var closed = await manager.PostAsync($"/api/purchase-orders/{order.GetProperty("id").GetInt32()}/close",
+            Json(new { reason = "供應商缺貨，剩下的不補" }));
+        Assert.Equal(200, closed.Status);
+        Assert.Equal("Closed", (await closed.JsonBodyAsync()).GetProperty("status").GetString());
+        var afterClose = await (await manager.GetAsync($"/api/ingredients/{ingredientId}")).JsonBodyAsync();
+        Assert.Equal(0m, afterClose.GetProperty("inTransitQty").GetDecimal());
+    }
+
+    [Fact]
     public async Task 商品與出餐_總部建立商品_店長出餐_有出餐紀錄不能刪除_下架後不能出餐()
     {
         await using var boss = await server.LoginAsAsync("boss");
