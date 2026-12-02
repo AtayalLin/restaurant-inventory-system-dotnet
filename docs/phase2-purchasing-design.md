@@ -231,6 +231,21 @@ stateDiagram-v2
 - **每次修改都留紀錄**：誰、什麼時候、從多少改成多少，老闆可以查看。
 - **不影響核准**：核准只看金額（3.2），店長調整數量不會放寬自己的核准門檻。
 
+**PR 2-3b 實作細節（2026-12-02 定案）**：
+
+| 項目 | 做法 | 理由與依據 |
+|---|---|---|
+| 最大庫存量 | 食材加上 `MaxStockQty`，**0＝未設定**（與最低訂購量相同的慣例）；有設定時不可小於安全庫存 | 既有食材回填為 0，不會突然出現建議量或提醒 |
+| 活動期間調整哪些值 | **安全庫存與最大庫存量都可以調整** | 只提高最大庫存量的話，活動期間的低庫存提醒會太晚出現，來不及補貨（Toast、Unleashed：節日與活動期間要提高備貨，同時保留安全庫存） |
+| 活動的設定方式 | **一個活動包含多項食材**（`StockLevelCampaign` ＋ 品項），一個活動屬於一家門市；同一項食材的活動期間不可重疊 | 實際的活動通常同時影響好幾項食材，設定一次就好；與核准規則的活動規則相同的操作方式 |
+| 未到貨數量 | **所有未結的單**（待核准、已核准、部分到貨的未到數量）都扣掉；回應中「待核准」與「已核准在途」分開顯示 | Oracle 的最大最小量規劃把請購單（相當於待核准）也算進已叫數量，避免重複叫貨；Crunchtime 只算已送出的單。分開顯示，店長看得出哪些已經送給供應商 |
+| 超收 | 實收大於叫貨量的品項，未到貨數量算 0 | 不能變成負數，抵掉其他單的在途量（PR 2-4 的超收容差會遇到） |
+| 叫貨時的提醒 | 預估庫存＝現有庫存＋所有未結的單還沒到的數量（已包含這張單），超過今天有效的最大庫存量就提醒，**照樣建立** | 業界的做法是超出標準量時跳警告（HotSchedules）；只在建立與修改的當下計算 |
+| 修改紀錄 | 新增食材、修改平常值、活動的新增修改刪除都留紀錄；食材名稱、活動名稱與期間另外存一份 | 食材或活動刪除後紀錄仍然看得懂；新增時也留紀錄，避免「刪掉再用同名重建」後查不到是誰設定的 |
+| 刪除活動 | 真的刪除（不是軟刪除），需帶 `If-Match` | 沒有其他單據指向活動，刪除前的內容已寫進修改紀錄 |
+
+業界查證的結果（誠實說明）：「依日期區間設定標準量」與「標準量修改紀錄」都沒有找到廠商的功能文件，屬於指南中的常見建議；「建議叫貨量扣除已叫未到的量」只有 Oracle、Crunchtime 的文件明確寫出，而且都沒有逐一列出單據狀態，上表是依各家用詞對應到本系統的狀態。
+
 ---
 
 ## 4. 資料模型
@@ -257,7 +272,7 @@ erDiagram
 | `Ingredient` | 加 `UnitCost`（小數 4 位）、`EnforceMinOrderQty`（PR 2-2） | 計算叫貨金額；最低訂購量是否強制；兩者都只有老闆能設定 |
 | `Product` | 加 `Source`、`IsActive`、`RowVersion` | 總部商品或店限定商品；上下架；樂觀鎖 |
 | `StoreApprovalPolicy` | 新增（PR 2-3） | 核准規則：金額上限、超收容差、活動期間。一次套用多家門市時，每家門市各存一筆，之後可以個別調整，見 3.2 |
-| 最大庫存量與期間設定、修改紀錄 | 新增（PR 2-3b） | 店長維護的庫存標準量，見 3.6 |
+| `Ingredient.MaxStockQty`、`StockLevelCampaign`、`StockLevelCampaignItem`、`StockLevelChangeLog` | 新增（PR 2-3b） | 最大庫存量（0＝未設定）；庫存活動與活動中各食材的標準量；修改紀錄（食材或活動刪除後外鍵設為 null，名稱另存一份）。見 3.6 |
 | `PurchaseOrder` | 新增（PR 2-2） | 狀態、備註、建立／最後修改／核准／取消的操作者與時間、取消原因、`RowVersion`。核准層級與套用的規則在 PR 2-3 加入 |
 | `PurchaseOrderLine` | 新增（PR 2-2） | 叫貨數量、累計實收數量、建單（或修改）當下的單價；同一張單同一食材只能出現一次；叫貨量必須大於 0（CHECK 約束） |
 | `GoodsReceipt`、`GoodsReceiptLine` | 新增 | 每次收貨的人、時間、實收數量；是否與建單者為同一人 |
@@ -276,6 +291,9 @@ erDiagram
 | `PATCH /api/products/{id}/store-settings` | 調整門市售價、上下架（只改指定欄位，不需版本號） |
 | `GET`、`POST /api/approval-policies`；`PUT`、`DELETE /api/approval-policies/{id}` | 核准規則（PR 2-3）：老闆設定，POST 可以一次套用多家門市（`storeIds`）；店長只能查看自己門市；PUT 需帶 `rowVersion`、DELETE 以 `If-Match` 標頭帶版本號 |
 | `GET`、`PUT /api/settings` | 系統設定（PR 2-3）：所有登入者可以查看，只有老闆能修改 |
+| `GET /api/ingredients`、`GET /api/ingredients/{id}` | 食材回應加上 `maxStockQty`（平常值）、`stockLevel`（今天有效的標準量與套用中的活動）、`pendingQty`、`inTransitQty`、`suggestedOrderQty`、`belowSafetyStock`（PR 2-3b） |
+| `GET`、`POST /api/stock-level-campaigns`；`GET`、`PUT`、`DELETE /api/stock-level-campaigns/{id}` | 庫存活動（PR 2-3b）：老闆與店長（自己門市）管理；列表預設只列出還沒結束的活動（`includeEnded`、`storeId`、`take`）；PUT 需帶 `rowVersion`、DELETE 以 `If-Match` 帶版本號 |
+| `GET /api/stock-level-history?ingredientId=&take=` | 庫存標準量的修改紀錄（PR 2-3b）：老闆看全部、店長看自己門市 |
 | `POST /api/purchase-orders` | 建立叫貨單（店長；系統設定允許時老闆也可以，需指定 `storeId`，建立後直接核准）；回應包含核准層級與理由（PR 2-3） |
 | `PUT /api/purchase-orders/{id}` | 修改叫貨單（需帶 `rowVersion`）；重新判斷核准層級，已核准的單退回待核准；老闆修改則直接核准 |
 | `GET /api/purchase-orders?status=&take=`、`GET /api/purchase-orders/{id}` | 查詢叫貨單（新的在前，預設 50 筆、最多 200 筆；含每一項的收貨進度） |
@@ -302,6 +320,9 @@ erDiagram
 | 店長同時送出好幾張單 | 都讀到相同的本週累計，一起繞過每週上限 | 門市鎖（`StoreLock`）讓同一門市的送單依序判斷（PR 2-3，以「真的同時送出、重複 5 輪」的測試重現，拿掉鎖時穩定失敗） |
 | 老闆同時建立兩條期間重疊的活動規則 | 兩條都檢查不到對方，同一天有兩條規則 | 同上，在門市鎖內檢查重疊（PR 2-3） |
 | 店長送單時，老闆剛好在改或刪規則 | 判斷讀到正要被改掉的舊規則 | 送單與規則的增改刪共用同一把門市鎖（PR 2-3） |
+| 同時建立兩個包含同一項食材、期間重疊的庫存活動 | 兩個都檢查不到對方，同一天有兩組標準量 | 門市鎖（另一把：`stock-level`）內檢查重疊（PR 2-3b，真的同時送出、重複 5 輪；拿掉鎖時 3 次都失敗） |
+| 建立活動時食材剛好被刪除；修改活動時活動剛好被刪除 | 外鍵或唯一索引違反變成 500 | 依約束名稱轉成 400／404（PR 2-3b，以攔截器重現） |
+| 建單或修改食材後，計算提醒或標準量的查詢失敗 | 資料已寫入卻回 500，前端重送造成重複 | 食材的標準量在寫入**之前**算好；叫貨單的超量提醒失敗時記錄下來、照樣回傳成功（PR 2-3b） |
 | 收貨和出餐同時修改同一項食材 | 庫存算錯 | 食材 `RowVersion`，沿用階段 1 出餐的「衝突時最多重試 3 次」機制 |
 | 收貨寫到一半失敗 | 庫存加了，但叫貨單沒更新 | 單次 `SaveChanges` 包在同一個交易內，全部成功或全部回滾 |
 
@@ -321,6 +342,9 @@ erDiagram
 | 「本週累計」的一致性用資料庫的應用程式鎖（`sp_getapplock`）保證 | 可序列化交易／寫入後再驗證 | 鎖的範圍只有「同一門市＋同一種操作」，其他門市不受影響；鎖綁在交易上，提交或回滾都會自動釋放，不會忘記解鎖 |
 | 核准規則採軟刪除 | 真的刪除，叫貨單上的參照設為 null | 真的刪除會改變套用過它的叫貨單（版本號跟著變，正在檢視的人按核准會得到 409），也查不到當時的規則內容 |
 | 送出後才改規則，不重新判斷已送出的單 | 核准時依當下的規則重新判斷 | 結果可以預期；規則一改，正在檢視的單不會突然變成不能核准。業界核准系統也是在送出時決定核准路線 |
+| 庫存活動的期間調整安全庫存與最大庫存量兩者（PR 2-3b） | 只調整最大庫存量 | 只提高最大庫存量，活動期間的低庫存提醒會太晚出現 |
+| 建議叫貨量扣除所有未結的單（含待核准），分開顯示（PR 2-3b） | 只扣已核准在途 | 避免重複叫貨（Oracle 把請購單也算進已叫數量）；分開顯示讓店長看得出哪些已送出 |
+| 超過最大庫存量只提醒（PR 2-3b） | 超過就拒絕或轉給老闆 | 數量歸門市、金額歸總部：金額已由核准規則把關；拒絕只會讓店長先調高最大庫存量再叫貨 |
 | 老闆可以建單是「系統設定」，預設開啟 | 寫死「老闆不能建單」 | 單店小餐廳的老闆就是叫貨的人；大型連鎖可以關閉 |
 | 老闆建的單直接視為已核准 | 老闆建單後再自己按核准 | 老闆本身就是核准者，多按一次沒有控管意義，只是多一個步驟 |
 | 總部商品的配方只有總部能改 | 店長全權管理商品 | 各店份量一致，食材成本才能跨店比較；店長仍可用店限定商品配合在地活動 |
@@ -369,7 +393,7 @@ erDiagram
 
 **測試層級**：
 
-- **單元測試**：叫貨單的狀態轉換（`PurchaseOrderStateTests`，PR 2-2）、`ApprovalPolicyEvaluator` 的判斷邏輯（PR 2-3），不需要資料庫，執行很快
+- **單元測試**：叫貨單的狀態轉換（`PurchaseOrderStateTests`，PR 2-2）、`ApprovalPolicyEvaluator` 的判斷邏輯（PR 2-3）、建議叫貨量的計算（`StockLevelSnapshotTests`，PR 2-3b），不需要資料庫，執行很快
 - **整合測試**：連到真正的 SQL Server 測試資料庫（`InventoryDb_Test`），用真實的 HTTP 請求驗證權限、狀態碼和交易
 - **端對端測試（E2E，PR 2-3 新增）**：`tests/InventoryApi.E2E` 把 API 當成真正的程式啟動（獨立程序、真實埠號、設定全部用環境變數傳入，與部署時相同），再用 **Playwright** 依實際使用情境把業務流程走完。取代每個 PR 最後用 curl 手動跑的驗證，`dotnet test` 一鍵重跑。Vue 前端完成後（階段 3）再加瀏覽器畫面測試
 - **手動驗證**：`InventoryApi.http` 收錄每支 API 的呼叫範例
@@ -382,13 +406,13 @@ erDiagram
 | 商品 | 店長修改總部商品配方回 403；店長可以調整總部商品售價和上下架；店長可以新增店限定商品；下架商品無法出餐；有出餐紀錄的商品不能刪除 |
 | 核准規則 | 規則內由店長核准；超出金額上限轉給老闆；**拆成多張小單、本週累計超過上限時轉給老闆**；**同時送出兩張單只有一張在上限內**；**上週建單、本週改大也計入本週**；含單價 0 的食材需要老闆；活動期間套用活動規則；活動規則一次套用多家門市；沒有規則就需要老闆；活動期間重疊時拒絕（同時建立也一樣） |
 | 系統設定 | 預設老闆可以建單，建立後直接核准；關閉後老闆建單回 403；只有老闆能修改設定；設定資料遺失時採用預設值 |
-| 庫存標準量 | 店長可以設定最大庫存量與活動期間，到期自動回復；每次修改都有紀錄；超過最大庫存量只提醒不阻擋 |
+| 庫存標準量 | 店長設定最大庫存量後回應附上建議叫貨量；**扣除待核准與已核准在途（分開顯示）**；超收不抵掉其他單；活動期間套用活動的安全庫存與最大庫存量、期間外回到平常值；**同一項食材的活動期間重疊時拒絕（同時建立也一樣）**；新增、修改、活動異動都有紀錄，刪除後仍看得懂；超過最大庫存量只提醒不阻擋，修改叫貨單時不重複計算自己；用於活動的食材不能刪除 |
 | 收貨 | 分兩次收齊後變成「已到齊」；部分到貨後結案；超出容差回 422；建單與收貨為同一人時有標記；**同時送出兩次收貨，只入庫一次** |
 | 權限 | 員工建單回 403；店長操作他店叫貨單回 404；店長核准超出規則的單回 403；店長修改核准規則回 403 |
 | 報表 | 數字正確；**台灣時間跨日邊界**（UTC 23:30 屬於台灣的隔天）；店長看不到他店資料 |
 | EF Core 與 Dapper | 同一批資料下，兩個版本的結果完全相同 |
 
-**測試數量**：階段 1 結束時 18 個；PR 2-1 完成後 53 個；PR 2-2 完成後 102 個；PR 2-3 完成後 **152 個**（整合與單元測試 147 個、Playwright E2E 5 個）。原本預估階段 2 全部完成約 90 個，實際已超過。
+**測試數量**：階段 1 結束時 18 個；PR 2-1 完成後 53 個；PR 2-2 完成後 102 個；PR 2-3 完成後 152 個；PR 2-3b 完成後 **188 個**（整合與單元測試 182 個、Playwright E2E 6 個）。原本預估階段 2 全部完成約 90 個，實際已超過。
 
 **「同時送出」的測試做法**（PR 2-3）：門市鎖會讓第二個請求等第一個請求的交易結束，用攔截器插隊會讓兩邊互相等待，所以改為**真的同時送出兩個請求、重複 5 輪**。這類測試有機率性，因此以「拿掉鎖時測試必定失敗」確認它真的抓得到問題（連續 3 次都失敗）。
 
@@ -407,7 +431,7 @@ erDiagram
 - [x] **2-1** 商品與配方管理 API（總部商品、店限定商品、上下架）、食材單價、出餐紀錄 → [PR 說明](pull-requests/2-1-product-management.md)
 - [x] **2-2** 叫貨單：建立、修改、查詢、核准（先由老闆）、取消、狀態機、最低訂購量 → [PR 說明](pull-requests/2-2-purchase-orders.md)
 - [x] **2-3** 核准規則：金額上限、每週累計上限、平常規則與活動規則（可一次套用多家門市），店長在規則內核准，超出轉給老闆；系統設定「老闆可以建單」；Playwright E2E → [PR 說明](pull-requests/2-3-approval-policies.md)
-- [ ] **2-3b** 庫存標準量：店長維護最大庫存量與活動期間、修改紀錄、建議叫貨量
+- [x] **2-3b** 庫存標準量：店長維護最大庫存量與庫存活動（一次調整多項食材）、修改紀錄、建議叫貨量、叫貨超量提醒 → [PR 說明](pull-requests/2-3b-stock-levels.md)
 - [ ] **2-4** 收貨入庫：分次收貨、短收結案、超收容差、併發防護
 - [ ] **2-5** 出餐紀錄與報表 API（EF Core）
 - [ ] **2-6** 同一支報表的 Dapper 版本與結果一致性測試
@@ -424,7 +448,9 @@ erDiagram
 - **多層核准**：目前只有店長、老闆兩層，還沒有區經理
 - **品項層級的超收容差**：目前只有門市層級
 - **盲收**：收貨畫面隱藏叫貨數量，讓清點更確實（業界的驗收做法之一）
-- **自動建議叫貨**：低於安全庫存時自動產生叫貨單草稿
+- **自動建議叫貨**：低於安全庫存時自動產生叫貨單草稿（PR 2-3b 已算出建議叫貨量，之後可以直接帶入草稿）
+- **活動前的備貨提醒**（PR 2-3b）：建議叫貨量與超量提醒都以「今天」有效的標準量計算。活動開始前幾天先備貨時，會依平常的最大庫存量提醒「超過」（只提醒、不阻擋）。要正確判斷需要供應商的前置時間（貨什麼時候到），等加入供應商資料表後改成依到貨日判斷
+- **列表與查詢不附超量提醒**（PR 2-3b）：「超過最大庫存量」要查其他未到貨的單，只在建立與修改的當下計算
 - **通知**：低庫存和待核准的通知，列在階段 4（SignalR 即時推播）
 - **規則收緊後，已送出的單不重新判斷**（設計如此，見第 7 節）：老闆若要阻止某張已送出的單，可以直接取消
 - **查看已刪除的規則**：資料已保留，但還沒有提供查詢已刪除規則的 API（目前要直接查資料庫，並使用 `IgnoreQueryFilters()`）
@@ -478,6 +504,14 @@ erDiagram
 - [Split purchase order red flag detection](https://zs-weng.github.io/blog/posts/2023-03-29-split-purchase/index.html)：同供應商、時間相近的單合併計算後比較門檻
 - [MarketMan：Restaurant purchasing software](https://marketman.com/platform/restaurant-purchasing-software-and-order-management)：採購核准與預算
 - [Supy：Restaurant purchasing software guide](https://supy.io/blog/learn-restaurant-purchasing-software-guide)：核准規則可依門市或金額設定
+
+**庫存標準量與建議叫貨量（2026-12-02，PR 2-3b）**
+
+- [Oracle Cloud SCM：How Min-Max Planning Replenishment Quantities Are Calculated](https://docs.oracle.com/en/cloud/saas/supply-chain-and-manufacturing/25d/famml/how-min-max-planning-replenishment-quantities-are-calculated.html)：叫貨量＝最大量 −（現有庫存＋已叫未到）；已叫未到包含未結的採購單與請購單
+- [Crunchtime：Recommended Order Formula](https://help.crunchtime.com/EM/en/WebHelp_EMw/Content/EM_RecommendedOrder/Recommended_Order_Formula.htm)：建議叫貨量＝需要量 − 已有量；已有量包含已送出、尚未對帳的單
+- [Toast：Par level](https://pos.toasttab.com/blog/on-the-line/par-level)：季節與活動期間調整標準量，同時保留安全庫存
+- [Unleashed：Setting par levels](https://www.unleashedsoftware.com/blog/setting-par-levels-help-improve-inventory-control)：節日與活動期間持有比平常標準量更多的庫存
+- [MarketMan：How to calculate par level](https://marketman.com/blog/how-to-calculate-par-level-in-a-restaurant)：標準量的計算方式
 - [Square：Order Guide](https://squareup.com/us/en/the-bottom-line/inside-square/restaurant-procurement-order-guide)：小店直接向供應商下單、比價
 - [Choco（App Store）](https://apps.apple.com/us/app/id1385672901)：在一個 App 裡向所有供應商下單，系統轉成供應商要的格式
 - [Fourth：Restaurant procurement](https://www.fourth.com/article/restaurant-procurement)：依預估需求、照議定條件向供應商訂購
