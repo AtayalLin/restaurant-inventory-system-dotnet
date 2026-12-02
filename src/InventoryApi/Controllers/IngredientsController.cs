@@ -2,6 +2,7 @@ using InventoryApi.Auth;
 using InventoryApi.Data;
 using InventoryApi.Dtos;
 using InventoryApi.Models;
+using InventoryApi.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -13,23 +14,27 @@ namespace InventoryApi.Controllers;
 /// 權限：所有登入者可查詢自己門市的食材；新增、修改、刪除限老闆與店長。
 /// 跨門市存取一律回 404（而非 403），不讓其他門市的人得知該筆資料是否存在。
 /// 供應商條件（單價、最低訂購量、是否強制）：只有老闆能設定（見 HeadquartersFieldViolation）；員工看不到單價（見 CurrentUserExtensions.CanSeeCosts）。
+/// 庫存標準量（安全庫存、最大庫存量）由門市維護，修改時留紀錄；回應附上今天有效的標準量與建議叫貨量（PR 2-3b）。
 /// </summary>
 [ApiController]                   // 自動驗證 DTO，失敗時回傳 400 ProblemDetails
 [Route("api/[controller]")]
 [Authorize]                       // 全域已預設要求登入，這裡明確標示方便閱讀
-public class IngredientsController(AppDbContext db) : ControllerBase   // AppDbContext 由 DI 注入
+public class IngredientsController(AppDbContext db, StockLevelService stockLevels) : ControllerBase   // 由 DI 注入
 {
     // GET /api/ingredients：列出目前使用者可見的食材（AsNoTracking：唯讀查詢，不追蹤變更，效能較好）
     [HttpGet]
-    public async Task<List<IngredientResponse>> GetAll() =>
-        (await VisibleIngredients().AsNoTracking().OrderBy(i => i.Id).ToListAsync()).Select(ToResponse).ToList();
+    public async Task<List<IngredientResponse>> GetAll()
+    {
+        var ingredients = await VisibleIngredients().AsNoTracking().OrderBy(i => i.Id).ToListAsync();
+        return await ToResponsesAsync(ingredients);
+    }
 
     // GET /api/ingredients/1：查詢單一食材
     [HttpGet("{id:int}")]
     public async Task<ActionResult<IngredientResponse>> GetById(int id)
     {
-        var ingredient = await VisibleIngredients().FirstOrDefaultAsync(i => i.Id == id);
-        return ingredient is null ? NotFound() : ToResponse(ingredient);
+        var ingredient = await VisibleIngredients().AsNoTracking().FirstOrDefaultAsync(i => i.Id == id);
+        return ingredient is null ? NotFound() : await ToResponseAsync(ingredient);
     }
 
     // POST /api/ingredients：新增食材
@@ -55,7 +60,13 @@ public class IngredientsController(AppDbContext db) : ControllerBase   // AppDbC
 
         var ingredient = new Ingredient { StoreId = storeId.Value };
         req.ApplyTo(ingredient);
+        if (StockLevelViolation(ingredient) is { } invalidLevel)
+            return Problem(statusCode: 400, title: invalidLevel);
+        // 回應要附上的標準量在寫入「之前」算好：查詢失敗時什麼都還沒寫入，前端重送是安全的
+        // （寫入之後才查，查詢失敗會回 500，食材卻已經建立，重送就變成「名稱已存在」）
+        var level = await stockLevels.GetSnapshotAsync(ingredient);
         db.Ingredients.Add(ingredient);
+        stockLevels.LogIngredientCreated(ingredient, User.GetUserId());   // 初始值也留紀錄，與食材在同一次 SaveChanges 寫入
         try
         {
             await db.SaveChangesAsync();
@@ -67,7 +78,7 @@ public class IngredientsController(AppDbContext db) : ControllerBase   // AppDbC
         }
 
         // 201 Created，並在 Location 標頭附上新資源的網址
-        return CreatedAtAction(nameof(GetById), new { id = ingredient.Id }, ToResponse(ingredient));
+        return CreatedAtAction(nameof(GetById), new { id = ingredient.Id }, ToResponse(ingredient, level));
     }
 
     // PUT /api/ingredients/1：修改食材（含樂觀鎖檢查）
@@ -103,7 +114,15 @@ public class IngredientsController(AppDbContext db) : ControllerBase   // AppDbC
         // SaveChanges 時 EF Core 會產生 UPDATE … WHERE Id = @id AND RowVersion = @原始值，
         // 擋下「讀取之後、寫入之前」剛好被別人改掉的情況
         db.Entry(ingredient).Property(i => i.RowVersion).OriginalValue = req.RowVersion;
+        var (oldSafetyStock, oldMaxStockQty) = (ingredient.SafetyStock, ingredient.MaxStockQty);
         req.ApplyTo(ingredient);   // ApplyTo 不會修改 StoreId：食材不能透過修改搬到別家門市
+
+        // 沒帶最大庫存量時保留原值，所以要在套用之後才檢查（例如只調高安全庫存，超過了原本的最大庫存量）
+        if (StockLevelViolation(ingredient) is { } invalidLevel)
+            return Problem(statusCode: 400, title: invalidLevel);
+        // 標準量有變動時留紀錄，和食材的修改在同一次 SaveChanges 寫入
+        stockLevels.LogIngredientChange(ingredient, oldSafetyStock, oldMaxStockQty, User.GetUserId());
+        var level = await stockLevels.GetSnapshotAsync(ingredient);   // 與新增相同：寫入之前算好
 
         try
         {
@@ -120,7 +139,7 @@ public class IngredientsController(AppDbContext db) : ControllerBase   // AppDbC
             return Problem(statusCode: 409, title: DuplicateNameMessage);
         }
 
-        return ToResponse(ingredient);
+        return ToResponse(ingredient, level);
     }
 
     // DELETE /api/ingredients/1：刪除食材（配方使用中則拒絕）
@@ -138,11 +157,14 @@ public class IngredientsController(AppDbContext db) : ControllerBase   // AppDbC
         // 程式先擋一次，回傳清楚的訊息；資料庫的 RESTRICT 是第二道防線
         const string usedByRecipe = "此食材仍被商品配方使用，無法刪除";
         const string usedByPurchaseOrder = "此食材已用於叫貨單，無法刪除";
+        const string usedByCampaign = "此食材已用於庫存活動，請先從活動中移除（或刪除已結束的活動）";
         if (await db.RecipeItems.AnyAsync(r => r.IngredientId == id))
             return Problem(statusCode: 409, title: usedByRecipe);
         // 叫貨單（包含已取消的）是採購紀錄，必須保留；刪掉食材會讓單據上出現不存在的品項
         if (await db.PurchaseOrderLines.AnyAsync(l => l.IngredientId == id))
             return Problem(statusCode: 409, title: usedByPurchaseOrder);
+        if (await db.StockLevelCampaignItems.AnyAsync(i => i.IngredientId == id))
+            return Problem(statusCode: 409, title: usedByCampaign);
 
         db.Ingredients.Remove(ingredient);
         try
@@ -167,6 +189,11 @@ public class IngredientsController(AppDbContext db) : ControllerBase   // AppDbC
         {
             // 同上：檢查之後、刪除之前，剛好有人把這個食材加進叫貨單
             return Problem(statusCode: 409, title: usedByPurchaseOrder);
+        }
+        catch (DbUpdateException ex) when (ex.IsViolationOf(AppDbContext.FkCampaignItemIngredient))
+        {
+            // 同上：檢查之後、刪除之前，剛好有人把這個食材加進庫存活動
+            return Problem(statusCode: 409, title: usedByCampaign);
         }
         return NoContent();   // 204：刪除成功，不回傳內容
     }
@@ -213,8 +240,27 @@ public class IngredientsController(AppDbContext db) : ControllerBase   // AppDbC
         return null;
     }
 
+    /// <summary>最大庫存量有設定（大於 0）時不可小於安全庫存；資料庫也有對應的 CHECK 約束</summary>
+    /// <remarks>訊息附上兩個數值：舊版前端沒有最大庫存量欄位，修改時沒帶會保留原值，使用者要知道是哪個值擋住了</remarks>
+    private static string? StockLevelViolation(Ingredient ingredient) =>
+        ingredient.MaxStockQty > 0 && ingredient.MaxStockQty < ingredient.SafetyStock
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"最大庫存量（{ingredient.MaxStockQty:0.##}）不可小於安全庫存（{ingredient.SafetyStock:0.##}）；最大庫存量 0 代表不設定")
+            : null;
+
     // 單價屬於財務資訊：老闆與店長看得到，員工看不到（規則與叫貨單共用，見 CurrentUserExtensions.CanSeeCosts）
-    private IngredientResponse ToResponse(Ingredient ingredient) => IngredientResponse.From(ingredient, User.CanSeeCosts());
+    // 每項食材附上今天有效的標準量與建議叫貨量（整批計算，不會逐項查詢資料庫）
+    private async Task<List<IngredientResponse>> ToResponsesAsync(List<Ingredient> ingredients)
+    {
+        var levels = await stockLevels.GetSnapshotsAsync(ingredients);
+        return ingredients.Select(i => IngredientResponse.From(i, levels[i.Id], User.CanSeeCosts())).ToList();
+    }
+
+    private async Task<IngredientResponse> ToResponseAsync(Ingredient ingredient) =>
+        ToResponse(ingredient, await stockLevels.GetSnapshotAsync(ingredient));
+
+    private IngredientResponse ToResponse(Ingredient ingredient, StockLevelSnapshot level) =>
+        IngredientResponse.From(ingredient, level, User.CanSeeCosts());
 
     /// <summary>
     /// 目前使用者「看得到」的食材：老闆看全部，其他人只看自己門市。

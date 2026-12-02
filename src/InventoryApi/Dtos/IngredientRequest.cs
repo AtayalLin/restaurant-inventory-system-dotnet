@@ -21,6 +21,12 @@ public class IngredientRequest
     [DecimalPlaces(2)]
     public decimal SafetyStock { get; set; }
 
+    // 最大庫存量（PR 2-3b）：0＝未設定。可為 null：新增時未提供＝0；修改時未提供＝保留原值。
+    // 這是後來才加的欄位，舊的前端修改食材時不會送，若當成 0 寫入，店長設好的最大庫存量會被悄悄清掉
+    [Range(typeof(decimal), "0", "99999999", ErrorMessage = "最大庫存量不可為負數")]
+    [DecimalPlaces(2)]
+    public decimal? MaxStockQty { get; set; }
+
     // 可為 null（與單價相同）：新增時未提供＝0；修改時未提供＝保留原值。
     // 最低訂購量是總部規則，若「沒帶」被當成 0 寫入，強制規則會悄悄失效
     [Range(typeof(decimal), "0", "99999999", ErrorMessage = "最低訂購量不可為負數")]
@@ -50,6 +56,8 @@ public class IngredientRequest
         entity.Unit = Unit.Trim();
         entity.Stock = Stock;
         entity.SafetyStock = SafetyStock;
+        if (MaxStockQty is decimal maxStockQty)   // 未提供時不動原值（新增時 Entity 預設為 0＝未設定）
+            entity.MaxStockQty = maxStockQty;
         if (MinOrderQty is decimal minOrderQty)   // 未提供時不動原值（新增時 Entity 預設為 0）
             entity.MinOrderQty = minOrderQty;
         if (UnitCost is decimal unitCost)   // 未提供時不動原值（新增時 Entity 預設為 0）

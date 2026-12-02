@@ -107,6 +107,10 @@ namespace InventoryApi.Migrations
                     b.Property<bool>("EnforceMinOrderQty")
                         .HasColumnType("bit");
 
+                    b.Property<decimal>("MaxStockQty")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
                     b.Property<decimal>("MinOrderQty")
                         .HasPrecision(10, 2)
                         .HasColumnType("decimal(10,2)");
@@ -148,13 +152,17 @@ namespace InventoryApi.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_Ingredients_StoreId_Name");
 
-                    b.ToTable("Ingredients");
+                    b.ToTable("Ingredients", t =>
+                        {
+                            t.HasCheckConstraint("CK_Ingredients_MaxStockQty", "[MaxStockQty] = 0 OR [MaxStockQty] >= [SafetyStock]");
+                        });
 
                     b.HasData(
                         new
                         {
                             Id = 1,
                             EnforceMinOrderQty = false,
+                            MaxStockQty = 0m,
                             MinOrderQty = 3000m,
                             Name = "高麗菜",
                             SafetyStock = 1000m,
@@ -167,6 +175,7 @@ namespace InventoryApi.Migrations
                         {
                             Id = 2,
                             EnforceMinOrderQty = false,
+                            MaxStockQty = 0m,
                             MinOrderQty = 2000m,
                             Name = "豬肉片",
                             SafetyStock = 800m,
@@ -179,6 +188,7 @@ namespace InventoryApi.Migrations
                         {
                             Id = 3,
                             EnforceMinOrderQty = false,
+                            MaxStockQty = 0m,
                             MinOrderQty = 5000m,
                             Name = "白飯",
                             SafetyStock = 2000m,
@@ -191,6 +201,7 @@ namespace InventoryApi.Migrations
                         {
                             Id = 101,
                             EnforceMinOrderQty = false,
+                            MaxStockQty = 0m,
                             MinOrderQty = 100m,
                             Name = "雞蛋",
                             SafetyStock = 50m,
@@ -490,6 +501,171 @@ namespace InventoryApi.Migrations
                     b.ToTable("ServeRecords");
                 });
 
+            modelBuilder.Entity("InventoryApi.Models.StockLevelCampaign", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CreatedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly>("EndDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("StoreId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UpdatedByUserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("UpdatedByUserId");
+
+                    b.HasIndex("StoreId", "StartDate");
+
+                    b.ToTable("StockLevelCampaigns", t =>
+                        {
+                            t.HasCheckConstraint("CK_StockLevelCampaigns_Period", "[StartDate] <= [EndDate]");
+                        });
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.StockLevelCampaignItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("CampaignId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("IngredientId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("MaxStockQty")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<decimal>("SafetyStock")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IngredientId");
+
+                    b.HasIndex("CampaignId", "IngredientId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_StockLevelCampaignItems_CampaignId_IngredientId");
+
+                    b.ToTable("StockLevelCampaignItems", t =>
+                        {
+                            t.HasCheckConstraint("CK_StockLevelCampaignItems_Levels", "[SafetyStock] >= 0 AND [MaxStockQty] > 0 AND [MaxStockQty] >= [SafetyStock]");
+                        });
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.StockLevelChangeLog", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateOnly?>("CampaignEndDate")
+                        .HasColumnType("date");
+
+                    b.Property<int?>("CampaignId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CampaignName")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateOnly?>("CampaignStartDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime>("ChangedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ChangedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("IngredientId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("IngredientName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<decimal?>("NewMaxStockQty")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<decimal?>("NewSafetyStock")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<decimal?>("OldMaxStockQty")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<decimal?>("OldSafetyStock")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<int>("StoreId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CampaignId");
+
+                    b.HasIndex("ChangedByUserId");
+
+                    b.HasIndex("IngredientId", "ChangedAt");
+
+                    b.HasIndex("StoreId", "ChangedAt");
+
+                    b.ToTable("StockLevelChangeLogs", t =>
+                        {
+                            t.HasCheckConstraint("CK_StockLevelChangeLogs_Action", "[Action] IN ('IngredientCreated', 'IngredientUpdated', 'CampaignCreated', 'CampaignUpdated', 'CampaignDeleted')");
+                        });
+                });
+
             modelBuilder.Entity("InventoryApi.Models.StockLog", b =>
                 {
                     b.Property<int>("Id")
@@ -783,6 +959,85 @@ namespace InventoryApi.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("InventoryApi.Models.StockLevelCampaign", b =>
+                {
+                    b.HasOne("InventoryApi.Models.AppUser", "CreatedBy")
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("InventoryApi.Models.Store", "Store")
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("InventoryApi.Models.AppUser", "UpdatedBy")
+                        .WithMany()
+                        .HasForeignKey("UpdatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CreatedBy");
+
+                    b.Navigation("Store");
+
+                    b.Navigation("UpdatedBy");
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.StockLevelCampaignItem", b =>
+                {
+                    b.HasOne("InventoryApi.Models.StockLevelCampaign", "Campaign")
+                        .WithMany("Items")
+                        .HasForeignKey("CampaignId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_StockLevelCampaignItems_StockLevelCampaigns_CampaignId");
+
+                    b.HasOne("InventoryApi.Models.Ingredient", "Ingredient")
+                        .WithMany()
+                        .HasForeignKey("IngredientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_StockLevelCampaignItems_Ingredients_IngredientId");
+
+                    b.Navigation("Campaign");
+
+                    b.Navigation("Ingredient");
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.StockLevelChangeLog", b =>
+                {
+                    b.HasOne("InventoryApi.Models.StockLevelCampaign", "Campaign")
+                        .WithMany()
+                        .HasForeignKey("CampaignId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_StockLevelChangeLogs_StockLevelCampaigns_CampaignId");
+
+                    b.HasOne("InventoryApi.Models.AppUser", "ChangedBy")
+                        .WithMany()
+                        .HasForeignKey("ChangedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("InventoryApi.Models.Ingredient", "Ingredient")
+                        .WithMany()
+                        .HasForeignKey("IngredientId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("InventoryApi.Models.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Campaign");
+
+                    b.Navigation("ChangedBy");
+
+                    b.Navigation("Ingredient");
+                });
+
             modelBuilder.Entity("InventoryApi.Models.StoreApprovalPolicy", b =>
                 {
                     b.HasOne("InventoryApi.Models.AppUser", null)
@@ -824,6 +1079,11 @@ namespace InventoryApi.Migrations
             modelBuilder.Entity("InventoryApi.Models.PurchaseOrder", b =>
                 {
                     b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.StockLevelCampaign", b =>
+                {
+                    b.Navigation("Items");
                 });
 #pragma warning restore 612, 618
         }

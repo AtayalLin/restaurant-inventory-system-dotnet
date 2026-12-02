@@ -40,33 +40,13 @@ public class ApprovalPoliciesController(ApprovalPolicyService policies) : ApiCon
     }
 
     // DELETE /api/approval-policies/1（軟刪除：資料保留供稽核，清單與判斷都不再使用）
-    // 版本號以 HTTP 標準的 If-Match 標頭帶入：DELETE 通常不帶 body，這是 RFC 9110 定義的條件式請求做法
+    // 版本號以 HTTP 標準的 If-Match 標頭帶入（格式規則見 ApiControllerBase.TryParseIfMatch）
     [HttpDelete("{id:int}")]
     [Authorize(Roles = Roles.Owner)]
     public async Task<IActionResult> Delete(int id, [FromHeader(Name = "If-Match")] string? ifMatch)
     {
-        // 沒帶版本號：428 Precondition Required（RFC 6585），告訴前端「這個操作必須帶條件」
-        if (string.IsNullOrWhiteSpace(ifMatch))
-            return Problem(statusCode: 428, title: "刪除時必須以 If-Match 標頭提供 rowVersion");
-
-        // 只接受「單一強 ETag」（例如 "AAAAAAAAB9E="）：
-        // - 弱 ETag（W/"..."）依 RFC 9110 不能用在 If-Match 的比對上，永遠不會相符
-        // - 「*」代表「任何版本都可以」，等於不比對版本，違背要求帶版本號的目的
-        // - 多個 ETag（逗號分隔）代表「其中一個相符即可」，刪除時不需要這種彈性
-        const string strongEtagOnly = "If-Match 標頭只接受單一強 ETag，例如 \"AAAAAAAAB9E=\"（rowVersion 加上雙引號）";
-        var etag = ifMatch.Trim();
-        if (etag.StartsWith("W/", StringComparison.Ordinal) || etag == "*" || etag.Contains(','))
-            return Problem(statusCode: 400, title: strongEtagOnly);
-
-        byte[] rowVersion;
-        try
-        {
-            rowVersion = Convert.FromBase64String(etag.Trim('"'));   // ETag 的格式是加上雙引號的字串
-        }
-        catch (FormatException)
-        {
-            return Problem(statusCode: 400, title: strongEtagOnly);
-        }
+        if (TryParseIfMatch(ifMatch, out var rowVersion) is { } invalid)
+            return invalid;
 
         var result = await policies.DeleteAsync(id, rowVersion, User.GetUserId());
         return ToActionResult(result, _ => NoContent());

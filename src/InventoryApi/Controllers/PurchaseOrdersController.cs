@@ -23,7 +23,8 @@ namespace InventoryApi.Controllers;
 [ApiController]
 [Route("api/purchase-orders")]
 [Authorize]
-public class PurchaseOrdersController(PurchaseOrderService orders) : ApiControllerBase
+public class PurchaseOrdersController(PurchaseOrderService orders, StockLevelService stockLevels,
+    ILogger<PurchaseOrdersController> logger) : ApiControllerBase
 {
     // GET /api/purchase-orders?status=Pending&take=50：最新的單在前，最多 take 筆
     [HttpGet]
@@ -53,7 +54,8 @@ public class PurchaseOrdersController(PurchaseOrderService orders) : ApiControll
         // 店長：一律使用 Token 的門市，忽略請求中的 storeId（防止偽造）；老闆：管理多家門市，必須指定（Service 檢查）
         var storeId = User.GetStoreScope() ?? req.StoreId;
         var result = await orders.CreateAsync(req, storeId, User.GetUserId(), IsOwner);
-        return ToActionResult(result, o => CreatedAtAction(nameof(GetById), new { id = o.Id }, ToResponse(o)));
+        return await ToActionResultAsync(result, async o =>
+            CreatedAtAction(nameof(GetById), new { id = o.Id }, await ToResponseWithStockWarningsAsync(o)));
     }
 
     // PUT /api/purchase-orders/1：修改叫貨單（需帶 rowVersion；老闆修改後直接核准）
@@ -62,7 +64,7 @@ public class PurchaseOrdersController(PurchaseOrderService orders) : ApiControll
     public async Task<IActionResult> Update(int id, PurchaseOrderUpdateRequest req)
     {
         var result = await orders.UpdateAsync(id, req, User.GetStoreScope(), User.GetUserId(), IsOwner);
-        return ToActionResult(result, o => Ok(ToResponse(o)));
+        return await ToActionResultAsync(result, async o => Ok(await ToResponseWithStockWarningsAsync(o)));
     }
 
     // POST /api/purchase-orders/1/approve：核准（需帶 rowVersion；店長只能核准規則內的單）
@@ -89,4 +91,27 @@ public class PurchaseOrdersController(PurchaseOrderService orders) : ApiControll
     }
 
     private PurchaseOrderResponse ToResponse(PurchaseOrder order) => PurchaseOrderResponse.From(order, User.CanSeeCosts());
+
+    /// <summary>
+    /// 建立與修改時，另外附上「叫貨後超過最大庫存量」的提醒（只提醒、不阻擋，PR 2-3b）。
+    /// 這個提醒要查其他未到貨的單，所以只在送出的當下計算，列表與查詢不重算
+    /// </summary>
+    /// <remarks>
+    /// 執行到這裡時叫貨單已經寫入成功。提醒只是輔助資訊，查詢失敗（例如逾時）時不能回 500：
+    /// 前端會以為建單失敗而重送，產生重複的單。所以失敗時記錄下來，照樣回傳成功、只是少了這個提醒
+    /// </remarks>
+    private async Task<PurchaseOrderResponse> ToResponseWithStockWarningsAsync(PurchaseOrder order)
+    {
+        List<string> warnings;
+        try
+        {
+            warnings = await stockLevels.OverMaxStockWarningsAsync(order);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "叫貨單 {OrderId} 已寫入，但計算最大庫存量提醒時失敗，回應不附提醒", order.Id);
+            warnings = [];
+        }
+        return PurchaseOrderResponse.From(order, User.CanSeeCosts(), warnings);
+    }
 }

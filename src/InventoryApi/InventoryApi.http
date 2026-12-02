@@ -321,3 +321,53 @@ Content-Type: application/json
 ### 31. 列出核准規則（老闆看全部；店長只看得到自己門市，而且不能修改）
 GET {{host}}/api/approval-policies
 Authorization: Bearer {{token}}
+
+### ==================== 庫存標準量（PR 2-3b） ====================
+# 規則：安全庫存與最大庫存量由門市維護；建議叫貨量＝最大庫存量 − 現有庫存 − 未到貨數量（待核准＋已核准在途）
+# 庫存活動可以一次調整多項食材，期間內套用，到期自動回到平常值；每次修改都留紀錄
+# 請依序執行：32 → 33 → 34 → 35 → 36
+
+### 32. 店長設定高麗菜平常的最大庫存量 8000g（rowVersion 請換成第 2 個請求查到的值）
+# 修改時沒帶 maxStockQty 會保留原值；最大庫存量不可小於安全庫存（0＝不設定）
+PUT {{host}}/api/ingredients/1
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "高麗菜", "unit": "g", "stock": 5000, "safetyStock": 1000, "maxStockQty": 8000, "rowVersion": "請換成最新的 rowVersion" }
+
+### 33. 查看高麗菜：stockLevel 是今天有效的標準量；pendingQty（待核准）與 inTransitQty（已核准在途）分開；suggestedOrderQty 是建議叫貨量
+GET {{host}}/api/ingredients/1
+Authorization: Bearer {{token}}
+
+### 34. 建立庫存活動「尾牙」：期間內高麗菜的安全庫存 2000g、最大庫存量 15000g（日期請改成包含今天）
+# 同一項食材的活動期間不可重疊（409）；老闆建立時要加上 "storeId"
+# @name campaign
+POST {{host}}/api/stock-level-campaigns
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "尾牙",
+  "startDate": "2026-12-01",
+  "endDate": "2026-12-31",
+  "items": [
+    { "ingredientId": 1, "safetyStock": 2000, "maxStockQty": 15000 },
+    { "ingredientId": 2, "safetyStock": 1500, "maxStockQty": 6000 }
+  ]
+}
+
+### 35. 叫貨量超過最大庫存量：照樣建立（201），warnings 附上「超過最大庫存量」的提醒
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 1, "quantity": 20000 } ] }
+
+### 36. 查看修改紀錄（老闆看全部門市、店長看自己門市；員工 403）
+GET {{host}}/api/stock-level-history?ingredientId=1
+Authorization: Bearer {{token}}
+
+### 37. 刪除庫存活動：版本號以 If-Match 標頭帶入（沒帶回 428）；刪除後回到平常值，紀錄仍保留
+DELETE {{host}}/api/stock-level-campaigns/{{campaign.response.body.id}}
+Authorization: Bearer {{token}}
+If-Match: "{{campaign.response.body.rowVersion}}"

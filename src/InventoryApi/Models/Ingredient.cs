@@ -22,6 +22,11 @@ public class Ingredient
     [Precision(10, 2)]
     public decimal SafetyStock { get; set; }  // 安全庫存，低於此值需提醒叫貨
 
+    // 最大庫存量（PR 2-3b）：建議叫貨量＝最大庫存量 − 現有庫存 − 未到貨數量；叫貨後超過只提醒、不阻擋。
+    // 0＝未設定（與最低訂購量相同的慣例）。由門市維護，不影響核准（核准只看金額，設計文件 3.2、3.6）
+    [Precision(10, 2)]
+    public decimal MaxStockQty { get; set; }
+
     [Precision(10, 2)]
     public decimal MinOrderQty { get; set; }  // 供應商最低訂購量
 

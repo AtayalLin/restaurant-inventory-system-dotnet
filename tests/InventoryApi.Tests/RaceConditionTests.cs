@@ -163,7 +163,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
             await other.SaveChangesAsync();
         });
 
-        var result = await AsOwner(new IngredientsController(db)).Delete(ingredientId);
+        var result = await AsOwner(CreateIngredientsController(db)).Delete(ingredientId);
 
         Assert.Equal(StatusCodes.Status409Conflict, Assert.IsAssignableFrom<ObjectResult>(result).StatusCode);
         await using var check = fx.CreateContext();
@@ -181,7 +181,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
             await other.Ingredients.Where(i => i.Id == ingredientId)
                 .ExecuteUpdateAsync(s => s.SetProperty(i => i.Stock, i => i.Stock + 1)));
 
-        var result = await AsOwner(new IngredientsController(db)).Delete(ingredientId);
+        var result = await AsOwner(CreateIngredientsController(db)).Delete(ingredientId);
 
         Assert.Equal(StatusCodes.Status409Conflict, Assert.IsAssignableFrom<ObjectResult>(result).StatusCode);
         await using var check = fx.CreateContext();
@@ -197,7 +197,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         await using var db = CreateContextWithInterceptor(async other =>
             await other.Ingredients.Where(i => i.Id == ingredientId).ExecuteDeleteAsync());
 
-        var result = await AsOwner(new IngredientsController(db)).Delete(ingredientId);
+        var result = await AsOwner(CreateIngredientsController(db)).Delete(ingredientId);
 
         Assert.IsType<NotFoundResult>(result);
     }
@@ -286,17 +286,132 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
             await other.SaveChangesAsync();
         });
 
-        var result = await AsOwner(new IngredientsController(db)).Delete(ingredientId);
+        var result = await AsOwner(CreateIngredientsController(db)).Delete(ingredientId);
 
         Assert.Equal(StatusCodes.Status409Conflict, Assert.IsAssignableFrom<ObjectResult>(result).StatusCode);
         await using var check = fx.CreateContext();
         Assert.True(await check.Ingredients.AnyAsync(i => i.Id == ingredientId));
     }
 
+    // ==================== 庫存標準量（PR 2-3b） ====================
+
+    [Fact]
+    public async Task 刪除食材時剛好被加進庫存活動_回傳衝突且食材保留()
+    {
+        var ingredientId = await CreateIngredientAsync();
+
+        // 「沒有庫存活動使用」的檢查已通過、準備刪除時，店長剛好把這個食材加進了庫存活動
+        await using var db = CreateContextWithInterceptor(async other =>
+        {
+            var today = TaipeiCalendar.ToTaipeiDate(DateTime.UtcNow);
+            other.StockLevelCampaigns.Add(new StockLevelCampaign
+            {
+                StoreId = HeadStoreId, Name = "尾牙", StartDate = today, EndDate = today.AddDays(30),
+                CreatedByUserId = ManagerUserId, CreatedAt = DateTime.UtcNow,
+                Items = [new StockLevelCampaignItem { IngredientId = ingredientId, SafetyStock = 0, MaxStockQty = 100 }],
+            });
+            await other.SaveChangesAsync();
+        });
+
+        try
+        {
+            var result = await AsOwner(CreateIngredientsController(db)).Delete(ingredientId);
+
+            Assert.Equal(StatusCodes.Status409Conflict, Assert.IsAssignableFrom<ObjectResult>(result).StatusCode);
+            await using var check = fx.CreateContext();
+            Assert.True(await check.Ingredients.AnyAsync(i => i.Id == ingredientId));
+        }
+        finally
+        {
+            // 清掉插隊建立的活動（斷言失敗也要清），不留在共用的測試資料庫
+            await using var cleanup = fx.CreateContext();
+            await cleanup.StockLevelCampaigns.Where(c => c.Items.Any(i => i.IngredientId == ingredientId)).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
+    public async Task 建立庫存活動時食材剛好被刪除_回傳輸入錯誤而不是500()
+    {
+        var ingredientId = await CreateIngredientAsync();
+
+        // 食材檢查已通過、準備寫入活動時，另一位店長刪掉了這個食材
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.Ingredients.Where(i => i.Id == ingredientId).ExecuteDeleteAsync());
+
+        var result = await new StockLevelService(db, TimeProvider.System)
+            .CreateCampaignAsync(CampaignRequest<StockLevelCampaignCreateRequest>(ingredientId), HeadStoreId, ManagerUserId);
+
+        Assert.Equal(ResultStatus.Invalid, result.Status);
+    }
+
+    [Fact]
+    public async Task 修改庫存活動時活動剛好被刪除_回傳404而不是500()
+    {
+        var keptId = await CreateIngredientAsync();
+        var addedId = await CreateIngredientAsync();
+        var campaign = await CreateCampaignAsync(keptId);
+
+        // 版本檢查已通過、準備寫入時，另一位店長刪掉了這個活動：
+        // 寫入時可能先撞到「活動的 UPDATE 影響 0 筆」，也可能先撞到「新品項指向不存在的活動」；
+        // 兩者都要確認活動已不存在、回 404（與刪除相同），而不是叫使用者重新整理再試
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.StockLevelCampaigns.Where(c => c.Id == campaign.Id).ExecuteDeleteAsync());
+
+        var req = CampaignRequest<StockLevelCampaignUpdateRequest>(keptId, addedId);
+        req.RowVersion = campaign.RowVersion;
+        var result = await new StockLevelService(db, TimeProvider.System).UpdateCampaignAsync(campaign.Id, req, null, BossUserId);
+
+        Assert.Equal(ResultStatus.NotFound, result.Status);
+    }
+
+    [Fact]
+    public async Task 兩人同時刪除同一個庫存活動_後刪除的回傳404()
+    {
+        var campaign = await CreateCampaignAsync(await CreateIngredientAsync());
+
+        // 準備刪除時，另一位店長已經先刪掉了：結果是「已經不存在」，不該叫使用者重新整理再試（與刪除食材相同）
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.StockLevelCampaigns.Where(c => c.Id == campaign.Id).ExecuteDeleteAsync());
+
+        var result = await new StockLevelService(db, TimeProvider.System)
+            .DeleteCampaignAsync(campaign.Id, campaign.RowVersion, null, BossUserId);
+
+        Assert.Equal(ResultStatus.NotFound, result.Status);
+    }
+
     // ---------- 測試輔助 ----------
 
     private const int BossUserId = 1;      // 種子帳號 boss
     private const int ManagerUserId = 2;   // 種子帳號 manager1（總店店長）
+
+    private static IngredientsController CreateIngredientsController(AppDbContext db) =>
+        new(db, new StockLevelService(db, TimeProvider.System));
+
+    private static T CampaignRequest<T>(params int[] ingredientIds) where T : StockLevelCampaignContent, new()
+    {
+        var today = TaipeiCalendar.ToTaipeiDate(DateTime.UtcNow);
+        return new T
+        {
+            Name = "尾牙", StartDate = today, EndDate = today.AddDays(30),
+            Items = ingredientIds.Select(id => new StockLevelCampaignItemRequest { IngredientId = id, SafetyStock = 0, MaxStockQty = 100 }).ToList(),
+        };
+    }
+
+    /// <summary>直接在資料庫建立一個未來的庫存活動（每次都用新的食材，不和其他測試的期間重疊）</summary>
+    private async Task<StockLevelCampaign> CreateCampaignAsync(int ingredientId)
+    {
+        await using var db = fx.CreateContext();
+        var today = TaipeiCalendar.ToTaipeiDate(DateTime.UtcNow);
+        var campaign = new StockLevelCampaign
+        {
+            StoreId = HeadStoreId, Name = "尾牙", StartDate = today.AddDays(100), EndDate = today.AddDays(130),
+            CreatedByUserId = ManagerUserId, CreatedAt = DateTime.UtcNow,
+            Items = [new StockLevelCampaignItem { IngredientId = ingredientId, SafetyStock = 0, MaxStockQty = 100 }],
+        };
+        db.StockLevelCampaigns.Add(campaign);
+        await db.SaveChangesAsync();
+        return campaign;
+    }
 
     /// <summary>以總店店長身分建立一張待核准的叫貨單（高麗菜 3000g）</summary>
     private async Task<PurchaseOrder> CreatePurchaseOrderAsync()

@@ -69,7 +69,8 @@ public record PurchaseOrderResponse(
     byte[] RowVersion)       // 修改與核准時要送回來；JSON 中是 Base64 字串
 {
     /// <summary>由 Entity 轉換；呼叫前必須已載入品項的食材，以及四個操作者</summary>
-    public static PurchaseOrderResponse From(PurchaseOrder o, bool canSeeCost)
+    /// <param name="extraWarnings">需要查詢其他資料才能產生的提醒，例如叫貨後超過最大庫存量（PR 2-3b，只在建立與修改時計算）</param>
+    public static PurchaseOrderResponse From(PurchaseOrder o, bool canSeeCost, IEnumerable<string>? extraWarnings = null)
     {
         // 最低訂購量的提醒只對「還能修改」的單有意義（待核准、已核准）；
         // 已取消或已開始收貨的單改不了，顯示提醒只會讓舊單看起來像有問題
@@ -85,6 +86,7 @@ public record PurchaseOrderResponse(
             .OrderBy(l => l.IngredientId)
             .Select(l => $"{l.Ingredient!.Name} 叫貨 {l.OrderedQty:0.##}{l.Ingredient.Unit}，" +
                          $"低於最低訂購量 {l.Ingredient.MinOrderQty:0.##}{l.Ingredient.Unit}")
+            .Concat(extraWarnings ?? [])
             .ToList();
 
         return new(o.Id, o.StoreId, o.Status.ToString(), o.Note,

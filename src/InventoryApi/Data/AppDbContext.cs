@@ -18,6 +18,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public const string FkPurchaseOrderLineIngredient = "FK_PurchaseOrderLines_Ingredients_IngredientId";
     public const string UxPurchaseOrderLineIngredient = "IX_PurchaseOrderLines_PurchaseOrderId_IngredientId";
     public const string UxDefaultPolicyPerStore = "IX_StoreApprovalPolicies_StoreId_Default";
+    public const string FkCampaignItemIngredient = "FK_StockLevelCampaignItems_Ingredients_IngredientId";
+    public const string FkCampaignItemCampaign = "FK_StockLevelCampaignItems_StockLevelCampaigns_CampaignId";
+    public const string FkChangeLogCampaign = "FK_StockLevelChangeLogs_StockLevelCampaigns_CampaignId";
+    public const string FkChangeLogIngredient = "FK_StockLevelChangeLogs_Ingredients_IngredientId";
+    public const string UxCampaignItemIngredient = "IX_StockLevelCampaignItems_CampaignId_IngredientId";
 
     public DbSet<Store> Stores => Set<Store>();
     public DbSet<AppUser> Users => Set<AppUser>();
@@ -30,6 +35,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<PurchaseOrderLine> PurchaseOrderLines => Set<PurchaseOrderLine>();
     public DbSet<StoreApprovalPolicy> ApprovalPolicies => Set<StoreApprovalPolicy>();
     public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
+    public DbSet<StockLevelCampaign> StockLevelCampaigns => Set<StockLevelCampaign>();
+    public DbSet<StockLevelCampaignItem> StockLevelCampaignItems => Set<StockLevelCampaignItem>();
+    public DbSet<StockLevelChangeLog> StockLevelChangeLogs => Set<StockLevelChangeLog>();
 
     /// <summary>全域慣例：所有 DateTime（含 DateTime?）欄位一律以 UTC 讀寫，API 輸出的時間才會帶「Z」</summary>
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
@@ -140,6 +148,60 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             setting.HasOne<AppUser>().WithMany().HasForeignKey(s => s.UpdatedByUserId).OnDelete(DeleteBehavior.Restrict);
             // 預設值以「單店的小餐廳不用改任何設定就能使用」為原則（設計文件 3.7）
             setting.HasData(new SystemSetting { Id = SystemSetting.SingletonId, OwnerCanCreatePurchaseOrders = true });
+        });
+
+        // ---------- 庫存標準量（PR 2-3b） ----------
+
+        // 最大庫存量 0＝未設定；有設定時不可小於安全庫存（程式先回 400，這裡是資料庫層的防線）
+        modelBuilder.Entity<Ingredient>().ToTable(t => t.HasCheckConstraint("CK_Ingredients_MaxStockQty",
+            "[MaxStockQty] = 0 OR [MaxStockQty] >= [SafetyStock]"));
+
+        modelBuilder.Entity<StockLevelCampaign>(campaign =>
+        {
+            campaign.ToTable(t => t.HasCheckConstraint("CK_StockLevelCampaigns_Period", "[StartDate] <= [EndDate]"));
+
+            campaign.HasOne(c => c.Store).WithMany().HasForeignKey(c => c.StoreId).OnDelete(DeleteBehavior.Restrict);
+            campaign.HasOne(c => c.CreatedBy).WithMany().HasForeignKey(c => c.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            campaign.HasOne(c => c.UpdatedBy).WithMany().HasForeignKey(c => c.UpdatedByUserId).OnDelete(DeleteBehavior.Restrict);
+
+            // 刪除活動時一併刪除活動中的食材設定（刪除前的內容已寫進修改紀錄）
+            campaign.HasMany(c => c.Items).WithOne(i => i.Campaign).HasForeignKey(i => i.CampaignId)
+                .OnDelete(DeleteBehavior.Cascade).HasConstraintName(FkCampaignItemCampaign);
+
+            // 查詢「這家門市今天有效的活動」與檢查期間重疊時使用
+            campaign.HasIndex(c => new { c.StoreId, c.StartDate });
+        });
+
+        modelBuilder.Entity<StockLevelCampaignItem>(item =>
+        {
+            item.ToTable(t => t.HasCheckConstraint("CK_StockLevelCampaignItems_Levels",
+                "[SafetyStock] >= 0 AND [MaxStockQty] > 0 AND [MaxStockQty] >= [SafetyStock]"));
+
+            // 用於庫存活動的食材不可刪除（程式會先檢查並回 409，外鍵是第二道防線）
+            item.HasOne(i => i.Ingredient).WithMany().HasForeignKey(i => i.IngredientId)
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName(FkCampaignItemIngredient);
+
+            // 同一個活動裡，同一種食材只能出現一次
+            item.HasIndex(i => new { i.CampaignId, i.IngredientId }).IsUnique().HasDatabaseName(UxCampaignItemIngredient);
+        });
+
+        modelBuilder.Entity<StockLevelChangeLog>(log =>
+        {
+            log.Property(l => l.Action).HasConversion<string>().HasMaxLength(30);
+            var actions = string.Join(", ", Enum.GetNames<StockLevelChangeAction>().Select(a => $"'{a}'"));
+            log.ToTable(t => t.HasCheckConstraint("CK_StockLevelChangeLogs_Action", $"[Action] IN ({actions})"));
+
+            // 紀錄要比食材和活動活得久：食材或活動刪除時，外鍵設為 null，名稱另外存了一份，紀錄仍然看得懂
+            log.HasOne(l => l.Ingredient).WithMany().HasForeignKey(l => l.IngredientId).OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName(FkChangeLogIngredient);
+            log.HasOne(l => l.Campaign).WithMany().HasForeignKey(l => l.CampaignId).OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName(FkChangeLogCampaign);
+            log.HasOne<Store>().WithMany().HasForeignKey(l => l.StoreId).OnDelete(DeleteBehavior.Restrict);
+            log.HasOne(l => l.ChangedBy).WithMany().HasForeignKey(l => l.ChangedByUserId).OnDelete(DeleteBehavior.Restrict);
+
+            // 查詢某項食材的修改紀錄（新的在前）
+            log.HasIndex(l => new { l.IngredientId, l.ChangedAt });
+            log.HasIndex(l => new { l.StoreId, l.ChangedAt });
         });
 
         modelBuilder.Entity<PurchaseOrderLine>(line =>

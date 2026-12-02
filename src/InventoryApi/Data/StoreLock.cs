@@ -25,6 +25,9 @@ public static class StoreLock
     /// </summary>
     public const string ApprovalOperation = "approval";
 
+    /// <summary>庫存活動的新增與修改（PR 2-3b）：檢查「同一項食材的活動期間不重疊」→ 寫入，必須依序執行</summary>
+    public const string StockLevelOperation = "stock-level";
+
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>開啟交易並鎖住指定門市；呼叫端在寫入後 CommitAsync，失敗時直接 Dispose（自動回滾、解鎖）</summary>
