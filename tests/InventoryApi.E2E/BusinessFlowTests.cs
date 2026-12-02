@@ -84,6 +84,52 @@ public class BusinessFlowTests(ApiServerFixture server)
     }
 
     [Fact]
+    public async Task 庫存標準量_店長設定尾牙備貨_看建議叫貨量_叫太多只提醒_老闆查得到修改紀錄()
+    {
+        await using var boss = await server.LoginAsAsync("boss");
+        await using var manager = await server.LoginAsAsync("manager1");
+
+        // 1. 店長新增一項食材：現有 1,000g、安全庫存 500g、平常的最大庫存量 3,000g
+        //    （用新的食材，不影響其他情境使用的高麗菜）
+        var ingredient = await (await manager.PostAsync("/api/ingredients", Json(new
+        {
+            name = $"E2E蘿蔔-{Guid.NewGuid():N}"[..20], unit = "g", stock = 1000, safetyStock = 500, maxStockQty = 3000,
+        }))).JsonBodyAsync();
+        var ingredientId = ingredient.GetProperty("id").GetInt32();
+        Assert.Equal(2000m, ingredient.GetProperty("suggestedOrderQty").GetDecimal());   // 3000 − 1000
+
+        // 2. 尾牙期間要多備貨：建立庫存活動，今天起 30 天，安全庫存 2,000g、最大庫存量 8,000g
+        var today = InventoryApi.Services.TaipeiCalendar.ToTaipeiDate(DateTime.UtcNow);   // 活動期間以台灣日期計算
+        var campaign = await manager.PostAsync("/api/stock-level-campaigns", Json(new
+        {
+            name = "E2E 尾牙", startDate = today.ToString("yyyy-MM-dd"), endDate = today.AddDays(30).ToString("yyyy-MM-dd"),
+            items = new[] { new { ingredientId, safetyStock = 2000, maxStockQty = 8000 } },
+        }));
+        Assert.Equal(201, campaign.Status);
+
+        // 3. 活動期間套用活動的標準量：低於安全庫存，建議叫 7,000g
+        var during = await (await manager.GetAsync($"/api/ingredients/{ingredientId}")).JsonBodyAsync();
+        Assert.Equal("E2E 尾牙", during.GetProperty("stockLevel").GetProperty("campaignName").GetString());
+        Assert.True(during.GetProperty("belowSafetyStock").GetBoolean());
+        Assert.Equal(7000m, during.GetProperty("suggestedOrderQty").GetDecimal());
+
+        // 4. 店長叫了 7,500g：超過最大庫存量，照樣建立，只附上提醒
+        var order = await CreateOrderAsync(manager, ingredientId, 7500);
+        Assert.Contains(order.GetProperty("warnings").EnumerateArray(), w => w.GetString()!.Contains("超過最大庫存量"));
+
+        // 5. 叫了之後，待核准的量算進去，建議叫貨量變成 0（不會重複叫貨）
+        var after = await (await manager.GetAsync($"/api/ingredients/{ingredientId}")).JsonBodyAsync();
+        Assert.Equal(7500m, after.GetProperty("pendingQty").GetDecimal());
+        Assert.Equal(0m, after.GetProperty("suggestedOrderQty").GetDecimal());
+
+        // 6. 老闆查得到誰在什麼時候設定了活動
+        var history = await (await boss.GetAsync($"/api/stock-level-history?ingredientId={ingredientId}")).JsonBodyAsync();
+        var entry = history.EnumerateArray().First();   // 新的在前；最早的一筆是新增食材時設定的初始值
+        Assert.Equal("CampaignCreated", entry.GetProperty("action").GetString());
+        Assert.Equal("manager1", entry.GetProperty("changedBy").GetProperty("username").GetString());
+    }
+
+    [Fact]
     public async Task 商品與出餐_總部建立商品_店長出餐_有出餐紀錄不能刪除_下架後不能出餐()
     {
         await using var boss = await server.LoginAsAsync("boss");
