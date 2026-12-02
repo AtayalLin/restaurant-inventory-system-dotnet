@@ -47,6 +47,17 @@ public class ApprovePurchaseOrderRequest
     public byte[]? RowVersion { get; set; }
 }
 
+/// <summary>
+/// 短收結案（POST /api/purchase-orders/{id}/close，PR 2-4）：供應商確定不會再送，必須填原因。
+/// 與取消相同，不需要版本號；讀取到寫入之間若剛好有人收貨，仍由讀取時的版本號擋下並回 409
+/// </summary>
+public class ClosePurchaseOrderRequest
+{
+    // [Required] 也會擋下只有空白的字串
+    [Required(ErrorMessage = "結案必須填寫原因，例如「供應商缺貨，剩下的不補」"), MaxLength(200)]
+    public string Reason { get; set; } = "";
+}
+
 /// <summary>取消（POST /api/purchase-orders/{id}/cancel）：不需要版本號，任何版本都可以取消</summary>
 public class CancelPurchaseOrderRequest
 {
@@ -61,6 +72,8 @@ public record UserStamp(int UserId, string Username, DateTime At);
 public record PurchaseOrderResponse(
     int Id, int StoreId, string Status, string? Note,
     UserStamp Created, UserStamp? Updated, UserStamp? Approved, UserStamp? Cancelled, string? CancelReason,
+    UserStamp? Closed, string? CloseReason,          // 短收結案（PR 2-4）
+    decimal OverReceiptTolerancePercent,             // 超收容差 %：送出時固定，收貨時依此判斷（PR 2-4）
     string ApprovalLevel,    // Manager＝店長可以自行核准；Owner＝需要老闆核准（PR 2-3）
     string? ApprovalReason,  // 判斷理由，含金額與上限：員工看不到（null）
     List<PurchaseOrderLineResponse> Lines,
@@ -95,6 +108,9 @@ public record PurchaseOrderResponse(
             Stamp(o.ApprovedByUserId, o.ApprovedBy, o.ApprovedAt),
             Stamp(o.CancelledByUserId, o.CancelledBy, o.CancelledAt),
             o.CancelReason,
+            Stamp(o.ClosedByUserId, o.ClosedBy, o.ClosedAt),
+            o.CloseReason,
+            o.OverReceiptTolerancePercent,
             o.ApprovalLevel.ToString(), canSeeCost ? o.ApprovalReason : null,
             lines, total, warnings, o.RowVersion);
     }

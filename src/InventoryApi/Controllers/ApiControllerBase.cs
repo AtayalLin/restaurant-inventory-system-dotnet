@@ -16,6 +16,7 @@ public abstract class ApiControllerBase : ControllerBase
             ResultStatus.Forbidden => Problem(statusCode: 403, title: result.Error),
             ResultStatus.Invalid => Problem(statusCode: 400, title: result.Error),
             ResultStatus.Conflict => Problem(statusCode: 409, title: result.Error),
+            ResultStatus.Unprocessable => Problem(statusCode: 422, title: result.Error),
             ResultStatus.Busy => Problem(statusCode: 503, title: result.Error),
             _ => throw new InvalidOperationException($"未處理的狀態：{result.Status}"),
         };

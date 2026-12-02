@@ -38,6 +38,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<StockLevelCampaign> StockLevelCampaigns => Set<StockLevelCampaign>();
     public DbSet<StockLevelCampaignItem> StockLevelCampaignItems => Set<StockLevelCampaignItem>();
     public DbSet<StockLevelChangeLog> StockLevelChangeLogs => Set<StockLevelChangeLog>();
+    public DbSet<GoodsReceipt> GoodsReceipts => Set<GoodsReceipt>();
+    public DbSet<GoodsReceiptLine> GoodsReceiptLines => Set<GoodsReceiptLine>();
 
     /// <summary>全域慣例：所有 DateTime（含 DateTime?）欄位一律以 UTC 讀寫，API 輸出的時間才會帶「Z」</summary>
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
@@ -202,6 +204,45 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             // 查詢某項食材的修改紀錄（新的在前）
             log.HasIndex(l => new { l.IngredientId, l.ChangedAt });
             log.HasIndex(l => new { l.StoreId, l.ChangedAt });
+        });
+
+        // ---------- 收貨入庫（PR 2-4） ----------
+
+        modelBuilder.Entity<PurchaseOrder>(order =>
+        {
+            order.HasOne(o => o.ClosedBy).WithMany().HasForeignKey(o => o.ClosedByUserId).OnDelete(DeleteBehavior.Restrict);
+            order.ToTable(t => t.HasCheckConstraint("CK_PurchaseOrders_Tolerance", "[OverReceiptTolerancePercent] BETWEEN 0 AND 100"));
+        });
+
+        modelBuilder.Entity<GoodsReceipt>(receipt =>
+        {
+            // 收貨單是驗收紀錄：叫貨單、門市、收貨者都不能因為刪除而讓它消失
+            receipt.HasOne<PurchaseOrder>().WithMany().HasForeignKey(r => r.PurchaseOrderId).OnDelete(DeleteBehavior.Restrict);
+            receipt.HasOne<Store>().WithMany().HasForeignKey(r => r.StoreId).OnDelete(DeleteBehavior.Restrict);
+            receipt.HasOne(r => r.ReceivedBy).WithMany().HasForeignKey(r => r.ReceivedByUserId).OnDelete(DeleteBehavior.Restrict);
+            receipt.HasMany(r => r.Lines).WithOne().HasForeignKey(l => l.GoodsReceiptId).OnDelete(DeleteBehavior.Cascade);
+            receipt.HasIndex(r => new { r.PurchaseOrderId, r.ReceivedAt });
+        });
+
+        modelBuilder.Entity<GoodsReceiptLine>(line =>
+        {
+            line.HasOne(l => l.Ingredient).WithMany().HasForeignKey(l => l.IngredientId).OnDelete(DeleteBehavior.Restrict);
+            // 數量的資料庫防線：不可為負、不可都是 0；有拒收就要有原因（程式先回 400）
+            line.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_GoodsReceiptLines_Qty",
+                    "[AcceptedQty] >= 0 AND [RejectedQty] >= 0 AND [AcceptedQty] + [RejectedQty] > 0");
+                t.HasCheckConstraint("CK_GoodsReceiptLines_RejectReason",
+                    "[RejectedQty] = 0 OR ([RejectReason] IS NOT NULL AND LEN([RejectReason]) > 0)");
+            });
+        });
+
+        modelBuilder.Entity<StockLog>(log =>
+        {
+            log.Property(l => l.Type).HasConversion<string>().HasMaxLength(20);
+            var types = string.Join(", ", Enum.GetNames<StockLogType>().Select(t => $"'{t}'"));
+            log.ToTable(t => t.HasCheckConstraint("CK_StockLogs_Type", $"[Type] IN ({types})"));
+            log.HasOne(l => l.GoodsReceipt).WithMany().HasForeignKey(l => l.GoodsReceiptId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<PurchaseOrderLine>(line =>

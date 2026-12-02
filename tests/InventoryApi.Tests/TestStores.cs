@@ -33,4 +33,15 @@ public static class TestStores
 
         return (store.Id, manager.Username);
     }
+
+    /// <summary>在指定門市建立一個員工帳號，回傳帳號名稱（密碼同示範帳號）</summary>
+    public static async Task<string> CreateStaffAsync(DatabaseFixture fx, int storeId)
+    {
+        await using var db = fx.CreateContext();
+        var staff = new AppUser { Username = $"staff-{Guid.NewGuid():N}"[..20], Role = Roles.Staff, StoreId = storeId };
+        staff.PasswordHash = new PasswordHasher<AppUser>().HashPassword(staff, ApiFactory.DemoPassword);
+        db.Users.Add(staff);
+        await db.SaveChangesAsync();
+        return staff.Username;
+    }
 }

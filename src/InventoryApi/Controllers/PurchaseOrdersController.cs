@@ -23,7 +23,7 @@ namespace InventoryApi.Controllers;
 [ApiController]
 [Route("api/purchase-orders")]
 [Authorize]
-public class PurchaseOrdersController(PurchaseOrderService orders, StockLevelService stockLevels,
+public class PurchaseOrdersController(PurchaseOrderService orders, StockLevelService stockLevels, GoodsReceiptService receipts,
     ILogger<PurchaseOrdersController> logger) : ApiControllerBase
 {
     // GET /api/purchase-orders?status=Pending&take=50：最新的單在前，最多 take 筆
@@ -89,6 +89,30 @@ public class PurchaseOrdersController(PurchaseOrderService orders, StockLevelSer
         var result = await orders.CancelAsync(id, req?.Reason, User.GetStoreScope(), User.GetUserId());
         return ToActionResult(result, o => Ok(ToResponse(o)));
     }
+
+    // POST /api/purchase-orders/1/close：短收結案（老闆、店長；必須填原因）
+    [HttpPost("{id:int}/close")]
+    [Authorize(Roles = Roles.OwnerOrManager)]
+    public async Task<IActionResult> Close(int id, ClosePurchaseOrderRequest req)
+    {
+        var result = await orders.CloseAsync(id, req.Reason, User.GetStoreScope(), User.GetUserId());
+        return ToActionResult(result, o => Ok(ToResponse(o)));
+    }
+
+    // POST /api/purchase-orders/1/receipts：收貨入庫（員工、店長；老闆在系統設定開啟時也可以），需帶 rowVersion
+    // 員工負責現場驗收（設計文件第 2 節），所以三種角色都能呼叫；老闆的限制屬於業務規則，在 Service 判斷
+    [HttpPost("{id:int}/receipts")]
+    public async Task<IActionResult> Receive(int id, GoodsReceiptRequest req)
+    {
+        var result = await receipts.ReceiveAsync(id, req, User.GetStoreScope(), User.GetUserId(), IsOwner);
+        // Location 指向這張叫貨單的收貨紀錄（收貨單沒有單獨的查詢端點）
+        return ToActionResult(result, r => CreatedAtAction(nameof(GetReceipts), new { id }, r));
+    }
+
+    // GET /api/purchase-orders/1/receipts：這張單的收貨紀錄（收貨單不含金額，員工也看得到）
+    [HttpGet("{id:int}/receipts")]
+    public async Task<IActionResult> GetReceipts(int id) =>
+        await receipts.GetReceiptsAsync(id, User.GetStoreScope()) is { } list ? Ok(list) : NotFound();
 
     private PurchaseOrderResponse ToResponse(PurchaseOrder order) => PurchaseOrderResponse.From(order, User.CanSeeCosts());
 

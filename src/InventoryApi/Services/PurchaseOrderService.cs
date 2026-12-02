@@ -88,6 +88,8 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
         // 先檢查狀態再檢查版本：已取消的單，告訴使用者「已取消不能修改」比「被別人改過」更有幫助
         if (order.BeginRevision(userId, Now) is { } stateError)
             return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Conflict, stateError);
+        if (await HasReceiptsAsync(order.Id))
+            return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Conflict, HasReceiptsMessage("修改"));
         if (!order.RowVersion.SequenceEqual(req.RowVersion!))
             return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Conflict, ConcurrentEditMessage);
 
@@ -155,6 +157,32 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
 
         if (order.Cancel(userId, Now, NormalizeNote(reason)) is { } stateError)
             return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Conflict, stateError);
+        if (await HasReceiptsAsync(order.Id))
+            return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Conflict, HasReceiptsMessage("取消"));
+
+        if (await TrySaveAsync() is { } failure)
+            return failure;
+        return await ReloadAsync(order.Id);
+    }
+
+    /// <summary>
+    /// 短收結案（PR 2-4）：供應商確定不會再送，未到的數量不再視為在途。結案是永久的，之後不能再收貨。
+    /// 與取消相同，不要求版本號；讀取到寫入之間若剛好有人收貨，仍由讀取時的版本號擋下並回 409。
+    /// 老闆不受「老闆可以建單」設定限制：結案與取消一樣是管理決策（老闆一直都能取消），
+    /// 這個設定只限制老闆參與日常的叫貨與收貨
+    /// </summary>
+    public async Task<ServiceResult<PurchaseOrder>> CloseAsync(int id, string reason, int? storeScope, int userId)
+    {
+        var order = await Visible(storeScope).FirstOrDefaultAsync(o => o.Id == id);
+        if (order is null)
+            return ServiceResult<PurchaseOrder>.Fail(ResultStatus.NotFound);
+
+        // 已核准、一項都還沒收過（也沒有拒收紀錄）：這是「整批不要了」，應該取消；
+        // 結案代表「收過一部分（或整批拒收），剩下的不會再來」，兩者在報表上要分得出來
+        if (order.Status == PurchaseOrderStatus.Approved && !await HasReceiptsAsync(order.Id))
+            return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Conflict, "這張叫貨單還沒有任何收貨紀錄，請改用取消");
+        if (order.Close(userId, Now, reason.Trim()) is { } stateError)
+            return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Conflict, stateError);
 
         if (await TrySaveAsync() is { } failure)
             return failure;
@@ -162,6 +190,16 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
     }
 
     // ---------- 內部方法 ----------
+
+    /// <summary>
+    /// 這張單有沒有收貨紀錄（PR 2-4）。通常收過貨的單狀態會是「部分到貨」以上，狀態轉換就會擋下修改與取消；
+    /// 但整批拒收時什麼都沒入庫，狀態仍是「已核准」，要另外檢查：收貨紀錄指向這張單的品項，修改或取消後稽核就對不起來。
+    /// 讀取到寫入之間剛好有人收貨的情況，由版本號擋下（收貨一定會更新叫貨單這一列）
+    /// </summary>
+    private Task<bool> HasReceiptsAsync(int orderId) => db.GoodsReceipts.AnyAsync(r => r.PurchaseOrderId == orderId);
+
+    private static string HasReceiptsMessage(string action) =>
+        $"這張叫貨單已有收貨紀錄，不能{action}；供應商不再送貨時請改為結案";
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;   // 透過 TimeProvider 取得時間，測試時可替換
 
@@ -211,6 +249,13 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
     /// </summary>
     private async Task DecideApprovalAsync(PurchaseOrder order, int userId, bool byOwner)
     {
+        var policies = await db.ApprovalPolicies.AsNoTracking().Where(p => p.StoreId == order.StoreId).ToListAsync();
+        var policy = ApprovalPolicyEvaluator.FindEffective(policies, TaipeiCalendar.ToTaipeiDate(Now));
+
+        // 超收容差在送出時固定到單上（PR 2-4；業界做法：Oracle 在建立叫貨單時帶入容差），老闆建的單也一樣。
+        // 沒有規則時為 0：不允許超收
+        order.OverReceiptTolerancePercent = policy?.OverReceiptTolerancePercent ?? 0;
+
         if (byOwner)
         {
             order.ApprovalLevel = ApprovalLevel.Owner;
@@ -219,9 +264,6 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
             order.Approve(userId, Now);   // 新單或 BeginRevision 之後，狀態一定是待核准
             return;
         }
-
-        var policies = await db.ApprovalPolicies.AsNoTracking().Where(p => p.StoreId == order.StoreId).ToListAsync();
-        var policy = ApprovalPolicyEvaluator.FindEffective(policies, TaipeiCalendar.ToTaipeiDate(Now));
 
         // 用精確金額判斷，不用四捨五入後的顯示金額（RoundMoney）
         var amount = order.Lines.Sum(l => l.OrderedQty * l.UnitCost);
@@ -243,6 +285,8 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
     ///   若用建單時間，店長可以在週日建幾張小單、週一再改大，修改時其他單都算在上週，累計永遠是 0
     /// - 這個查詢在門市鎖裡執行，所以用 (StoreId, SubmittedAt) 索引查詢範圍，不掃描整個門市的歷史單據
     /// - 修改單據時排除這張單本身（excludeOrderId），避免重複計算
+    /// - **短收結案的單只算實收的金額**（PR 2-4）：沒送來的部分永遠不會到貨，不應該佔用店長的每週額度；
+    ///   每項最多算到叫貨量（容差內的超收不算），結案只會讓累計變低，不會變高
     /// </remarks>
     private Task<decimal> WeeklyManagerAmountAsync(int storeId, int excludeOrderId)
     {
@@ -252,8 +296,10 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
                         && o.ApprovalLevel == ApprovalLevel.Manager
                         && o.Status != PurchaseOrderStatus.Cancelled
                         && o.SubmittedAt >= weekStart && o.SubmittedAt < weekEnd)
-            .SelectMany(o => o.Lines)
-            .SumAsync(l => l.OrderedQty * l.UnitCost);
+            .SelectMany(o => o.Lines, (o, l) => o.Status == PurchaseOrderStatus.Closed && l.ReceivedQty < l.OrderedQty
+                ? l.ReceivedQty * l.UnitCost
+                : l.OrderedQty * l.UnitCost)
+            .SumAsync();
     }
 
     /// <summary>
@@ -370,5 +416,5 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
     private static IQueryable<PurchaseOrder> WithDetails(IQueryable<PurchaseOrder> query) =>
         query.Include(o => o.Lines).ThenInclude(l => l.Ingredient)
             .Include(o => o.CreatedBy).Include(o => o.UpdatedBy)
-            .Include(o => o.ApprovedBy).Include(o => o.CancelledBy);
+            .Include(o => o.ApprovedBy).Include(o => o.CancelledBy).Include(o => o.ClosedBy);
 }

@@ -379,6 +379,49 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         Assert.Equal(ResultStatus.NotFound, result.Status);
     }
 
+    // ==================== 收貨入庫（PR 2-4） ====================
+
+    [Fact]
+    public async Task 收貨時剛好有人出餐扣了庫存_兩筆異動都算進去()
+    {
+        var ingredientId = await CreateIngredientAsync();
+        await using (var setup = fx.CreateContext())
+            await setup.Ingredients.Where(i => i.Id == ingredientId).ExecuteUpdateAsync(x => x.SetProperty(i => i.Stock, 1000m));
+        var order = await CreateApprovedOrderAsync(ingredientId, quantity: 500);
+
+        // 收貨準備寫入時，廚房剛好出餐用掉 100：
+        // 若收貨是「讀出庫存 → 加上實收 → 寫回」，出餐扣掉的 100 會被蓋掉（遺失更新）
+        await using var db = CreateContextWithInterceptor(async other =>
+            await other.Ingredients.Where(i => i.Id == ingredientId)
+                .ExecuteUpdateAsync(x => x.SetProperty(i => i.Stock, i => i.Stock - 100)));
+
+        var result = await new GoodsReceiptService(db, TimeProvider.System).ReceiveAsync(order.Id, new GoodsReceiptRequest
+        {
+            RowVersion = order.RowVersion,
+            Lines = [new GoodsReceiptLineRequest { IngredientId = ingredientId, AcceptedQty = 500 }],
+        }, storeScope: null, ManagerUserId, byOwner: false);
+
+        Assert.Equal(ResultStatus.Success, result.Status);
+        await using var check = fx.CreateContext();
+        Assert.Equal(1400m, await check.Ingredients.Where(i => i.Id == ingredientId).Select(i => i.Stock).SingleAsync());   // 1000 − 100 ＋ 500
+    }
+
+    /// <summary>直接在資料庫建立一張已核准的叫貨單（總店、店長建立）</summary>
+    private async Task<PurchaseOrder> CreateApprovedOrderAsync(int ingredientId, decimal quantity)
+    {
+        await using var db = fx.CreateContext();
+        var order = new PurchaseOrder
+        {
+            StoreId = HeadStoreId, Status = PurchaseOrderStatus.Approved,
+            CreatedByUserId = ManagerUserId, CreatedAt = DateTime.UtcNow, SubmittedAt = DateTime.UtcNow,
+            ApprovedByUserId = BossUserId, ApprovedAt = DateTime.UtcNow, ApprovalReason = "測試",
+            Lines = [new PurchaseOrderLine { IngredientId = ingredientId, OrderedQty = quantity }],
+        };
+        db.PurchaseOrders.Add(order);
+        await db.SaveChangesAsync();
+        return order;
+    }
+
     // ---------- 測試輔助 ----------
 
     private const int BossUserId = 1;      // 種子帳號 boss

@@ -371,3 +371,48 @@ Authorization: Bearer {{token}}
 DELETE {{host}}/api/stock-level-campaigns/{{campaign.response.body.id}}
 Authorization: Bearer {{token}}
 If-Match: "{{campaign.response.body.rowVersion}}"
+
+### ==================== 收貨入庫與短收結案（PR 2-4） ====================
+# 規則：已核准、部分到貨的單可以收貨，可以分好幾次；每一項分成實收（入庫）與拒收（不入庫、要填原因）
+# 累計實收不可超過 叫貨數量 ×（1 ＋ 超收容差%），容差在送出叫貨單時固定；超過回 422
+# 收貨要帶叫貨單的 rowVersion：連按兩次或兩人同時收貨，只會入庫一次（第二次回 409）
+# 請依序執行：38 → 39 → 40 → 41 → 42（第 27-1 個請求建立的老闆直接叫貨單是「已核准」，可以拿來收貨）
+
+### 38. 列出已核准、可以收貨的叫貨單
+# @name approvedOrders
+GET {{host}}/api/purchase-orders?status=Approved
+Authorization: Bearer {{token}}
+
+### 39. 收貨：高麗菜到了 2000g，其中 200g 爛掉拒收（入庫 1800g，狀態變成部分到貨）
+# 回應附上叫貨單收貨後的狀態與 purchaseOrderRowVersion，接著收下一批時使用
+# @name receipt
+POST {{host}}/api/purchase-orders/{{approvedOrders.response.body.$[0].id}}/receipts
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "rowVersion": "{{approvedOrders.response.body.$[0].rowVersion}}",
+  "note": "司機遲到 30 分鐘",
+  "lines": [ { "ingredientId": 1, "acceptedQty": 1800, "rejectedQty": 200, "rejectReason": "外層菜葉爛掉" } ]
+}
+
+### 40. 用同一個 rowVersion 再送一次（模擬連按兩次）：應回 409，庫存不會再加
+POST {{host}}/api/purchase-orders/{{approvedOrders.response.body.$[0].id}}/receipts
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "rowVersion": "{{approvedOrders.response.body.$[0].rowVersion}}",
+  "lines": [ { "ingredientId": 1, "acceptedQty": 1800 } ]
+}
+
+### 41. 查看這張單的收貨紀錄（員工也看得到；收貨單不含金額）
+GET {{host}}/api/purchase-orders/{{approvedOrders.response.body.$[0].id}}/receipts
+Authorization: Bearer {{token}}
+
+### 42. 供應商說剩下的不補了：短收結案（必須填原因；之後不能再收貨，未到的量不再算在途）
+POST {{host}}/api/purchase-orders/{{approvedOrders.response.body.$[0].id}}/close
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "reason": "供應商缺貨，剩下的不補" }

@@ -48,6 +48,14 @@ public class PurchaseOrder
     [MaxLength(200)]
     public string? CancelReason { get; set; }
 
+    // 短收結案（PR 2-4）：供應商確定不會再送，未到的數量不再視為在途；結案是永久的
+    public int? ClosedByUserId { get; set; }
+    public AppUser? ClosedBy { get; set; }
+    public DateTime? ClosedAt { get; set; }
+
+    [MaxLength(200)]
+    public string? CloseReason { get; set; }
+
     // ---------- 核准判斷（PR 2-3）：建單或修改時依核准規則判斷後固定下來 ----------
 
     // 誰可以核准：Manager＝店長可以自行核准；Owner＝只有老闆能核准。
@@ -63,6 +71,12 @@ public class PurchaseOrder
     // 規則採軟刪除（StoreApprovalPolicy.DeletedAt），這個參照一直保留，不會因為刪除規則而被清空。
     // 注意：規則有全域查詢篩選（排除已刪除），要查已刪除的規則內容時需使用 IgnoreQueryFilters()
     public int? AppliedPolicyId { get; set; }
+
+    // 超收容差 %（PR 2-4）：送出（建立或修改）時從當天有效的核准規則複製過來，收貨時用這個值判斷。
+    // 業界做法（Oracle）：容差在建立叫貨單時帶到單上，單上的值優先於門市設定；
+    // 與核准判斷相同，老闆事後改規則，不會改變已送出的單可以收多少。沒有規則時為 0（不允許超收）
+    [Microsoft.EntityFrameworkCore.Precision(5, 2)]
+    public decimal OverReceiptTolerancePercent { get; set; }
 
     public List<PurchaseOrderLine> Lines { get; set; } = [];
 
@@ -117,6 +131,45 @@ public class PurchaseOrder
         UpdatedByUserId = userId;
         UpdatedAt = now;
         SubmittedAt = now;   // 修改等於重新送出
+        return null;
+    }
+
+    /// <summary>能不能收貨：已核准、部分到貨的單可以收貨；不行時回傳原因</summary>
+    public string? CheckCanReceive() =>
+        Status is PurchaseOrderStatus.Approved or PurchaseOrderStatus.PartiallyReceived
+            ? null
+            : $"這張叫貨單目前為「{StatusText(Status)}」，只有已核准或部分到貨的叫貨單可以收貨";
+
+    /// <summary>這一項最多可以累計實收多少：叫貨數量 ×（1 ＋ 超收容差%）</summary>
+    public decimal MaxReceivableQty(PurchaseOrderLine line) =>
+        line.OrderedQty * (1 + OverReceiptTolerancePercent / 100m);
+
+    /// <summary>
+    /// 依各項的已收數量更新狀態：每一項都收齊（含容差內的超收）＝已到齊；有收到一部分＝部分到貨；
+    /// 完全沒收到（例如整批拒收）則維持原狀，供應商補送後再收
+    /// </summary>
+    public void RefreshReceiptStatus()
+    {
+        if (Lines.All(l => l.ReceivedQty >= l.OrderedQty))
+            Status = PurchaseOrderStatus.Received;
+        else if (Lines.Any(l => l.ReceivedQty > 0))
+            Status = PurchaseOrderStatus.PartiallyReceived;
+    }
+
+    /// <summary>
+    /// 短收結案：已核准、部分到貨的單可以結案，必須填原因（由 API 的欄位驗證要求）。
+    /// 結案是永久的：之後不能再收貨，未到的數量也不再視為在途（參考 Oracle 餐飲後台的做法）
+    /// </summary>
+    public string? Close(int userId, DateTime now, string reason)
+    {
+        // 待核准的單還沒送給供應商，應該取消而不是結案
+        if (Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.PartiallyReceived))
+            return $"這張叫貨單目前為「{StatusText(Status)}」，只有已核准或部分到貨的叫貨單可以結案";
+
+        Status = PurchaseOrderStatus.Closed;
+        ClosedByUserId = userId;
+        ClosedAt = now;
+        CloseReason = reason;
         return null;
     }
 

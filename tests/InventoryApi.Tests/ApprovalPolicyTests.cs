@@ -509,14 +509,6 @@ public class ApprovalPolicyTests(DatabaseFixture db, ApiFactory api)
     }
 
     /// <summary>在測試門市建立一個員工帳號並登入</summary>
-    private async Task<HttpClient> CreateStaffClientAsync(int storeId)
-    {
-        await using var ctx = db.CreateContext();
-        var staff = new Models.AppUser { Username = $"staff-{Guid.NewGuid():N}"[..20], Role = Auth.Roles.Staff, StoreId = storeId };
-        staff.PasswordHash = new Microsoft.AspNetCore.Identity.PasswordHasher<Models.AppUser>()
-            .HashPassword(staff, ApiFactory.DemoPassword);
-        ctx.Users.Add(staff);
-        await ctx.SaveChangesAsync();
-        return await api.CreateClientAsAsync(staff.Username);
-    }
+    private async Task<HttpClient> CreateStaffClientAsync(int storeId) =>
+        await api.CreateClientAsAsync(await TestStores.CreateStaffAsync(db, storeId));
 }
