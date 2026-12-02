@@ -7,7 +7,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
-![xUnit](https://img.shields.io/badge/tests-188%20passed%20(xUnit%20%2B%20Playwright)-success)
+![xUnit](https://img.shields.io/badge/tests-229%20passed%20(xUnit%20%2B%20Playwright)-success)
 
 ## 功能
 
@@ -30,7 +30,10 @@
 | `POST /api/purchase-orders` | 建立叫貨單（強制最低訂購量的食材低於最低量回 400；**同時判斷核准層級**） | 需指定門市，**直接核准**（系統設定可關閉） | 自己門市 | ❌ 403 |
 | `PUT /api/purchase-orders/{id}` | 修改叫貨單（需帶 `rowVersion`；已核准的單會退回待核准，並重新判斷核准層級） | 修改後直接核准 | 自己門市 | ❌ 403 |
 | `POST /api/purchase-orders/{id}/approve` | **核准（需帶檢視時的 `rowVersion`）** | ✅ | **核准規則內的單** | ❌ 403 |
-| `POST /api/purchase-orders/{id}/cancel` | 取消（原因選填） | ✅ | 自己門市 | ❌ 403 |
+| `POST /api/purchase-orders/{id}/cancel` | 取消（原因選填；已有收貨紀錄的單不能取消） | ✅ | 自己門市 | ❌ 403 |
+| `POST /api/purchase-orders/{id}/receipts` | **收貨入庫**：可分次收貨；實收入庫、拒收記錄原因；超過容差回 422；需帶 `rowVersion`（重複送出只入庫一次） | 系統設定開啟時 | 自己門市 | 自己門市 |
+| `GET /api/purchase-orders/{id}/receipts` | 收貨紀錄（不含金額） | 全部門市 | 自己門市 | 自己門市 |
+| `POST /api/purchase-orders/{id}/close` | 短收結案（必須填原因；未到的量不再算在途） | ✅ | 自己門市 | ❌ 403 |
 | `GET /api/approval-policies` | 列出核准規則 | 全部門市 | 自己門市（只能看） | ❌ 403 |
 | `POST /api/approval-policies` | 新增核准規則（**一次套用多家門市**；活動期間不可重疊） | ✅ | ❌ 403 | ❌ 403 |
 | `PUT /api/approval-policies/{id}` | 修改核准規則（需帶 `rowVersion`，所有欄位必填） | ✅ | ❌ 403 | ❌ 403 |
@@ -154,6 +157,15 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 - **修改紀錄**：新增食材、修改標準量、活動的新增修改刪除都留紀錄；食材或活動刪除後紀錄仍保留（外鍵設為 NULL，名稱另存一份）
 - **資料寫入後的查詢失敗不能回 500**：食材的標準量在寫入前算好；叫貨單的提醒失敗時照樣回傳成功，前端才不會重送出重複的單
 
+### 11. 收貨入庫：分批到貨、拒收、同時收貨都不會算錯
+
+- **分次收貨**：每次到貨產生一張收貨單；收齊變成「已到齊」，收一部分變成「部分到貨」；供應商不補時**短收結案**
+- **實收與拒收分開記錄**：拒收的量不入庫也不算已收，必須填原因（之後向供應商要求折讓時有依據，參考 HotSchedules）
+- **超收容差在送出叫貨單時固定**（參考 Oracle），超過回 422 並告訴現場最多可收多少
+- **連按兩次或兩人同時收貨只入庫一次**：收貨必須帶版本號，並強制更新叫貨單這一列。第一版的測試沒抓到「第二次部分到貨、狀態不變」的情況，是突變測試發現的
+- **收貨與出餐同時改庫存**：以 `Stock = Stock + 實收` 原子更新，不會蓋掉對方扣掉的量；依食材 Id 排序更新，避免死結
+- 下單者自己收貨時標記起來供稽核；小餐廳的老闆在系統設定開啟時也可以收貨
+
 ## 開發中：階段 2 叫貨、進貨與報表
 
 補上「叫貨 → 核准 → 收貨入庫 → 報表」的完整流程：老闆（總部）替各分店設定核准規則，店長在規則內自行核准；支援分次到貨、短收結案、超收容差；權限與流程都對照過 Toast、Oracle、Restaurant365 等系統的做法。
@@ -164,8 +176,9 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 2-2 | 叫貨單：建立、修改、核准、取消、狀態機、最低訂購量（[PR 說明](docs/pull-requests/2-2-purchase-orders.md)） | ✅ 完成 |
 | 2-3 | 核准規則：金額上限、防拆單、活動規則一次套用多家門市；店長在規則內自行核准，超出轉給老闆；Playwright E2E（[PR 說明](docs/pull-requests/2-3-approval-policies.md)） | ✅ 完成 |
 | 2-3b | 庫存標準量：最大庫存量、庫存活動（一次調整多項食材）、建議叫貨量、修改紀錄（[PR 說明](docs/pull-requests/2-3b-stock-levels.md)） | ✅ 完成 |
-| 2-4 | 收貨入庫：分次收貨、短收結案、超收容差 | 下一步 |
-| 2-5～2-7 | 報表、Dapper 對照、索引優化 | 規劃中 |
+| 2-4 | 收貨入庫：分次收貨、拒收與原因、短收結案、超收容差（[PR 說明](docs/pull-requests/2-4-goods-receipts.md)） | ✅ 完成 |
+| 2-5 | 出餐紀錄與報表 API（EF Core） | 下一步 |
+| 2-6～2-7 | Dapper 對照、索引優化 | 規劃中 |
 
 **設計原則**：同一套系統要讓大型連鎖與中小型餐廳都能使用、可依需求調整，每條業務規則都先參考業界做法（見設計文件「設計原則」一節）。
 
@@ -188,10 +201,10 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ## 測試
 
-188 個測試：
+229 個測試：
 
-- **182 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量的 45 個單元測試不需要資料庫
-- **6 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程
+- **222 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量的 63 個單元測試不需要資料庫
+- **7 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程
 
 **出餐扣庫存**（5 個，直接呼叫 Service）：
 
@@ -254,15 +267,25 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 修改紀錄 | 新增食材、修改標準量、活動異動都有紀錄，只改庫存不留紀錄；移除的食材記錄移除前的期間；員工看不到 |
 | 叫貨提醒 | 超過最大庫存量只提醒、照樣建立；修改叫貨單時不重複計算自己 |
 
-**端對端測試**（6 個，Playwright）：單店小餐廳老闆直接叫貨；連鎖門市店長在規則內自行核准、超過上限轉給老闆；**店長設定尾牙備貨、看建議叫貨量、叫太多只提醒、老闆查得到紀錄**；商品出餐與下架；員工看不到金額；未登入回 401。
+**收貨入庫**（18 個狀態規則的單元測試、21 個 HTTP 整合測試）：
 
-**競態條件**（19 個，以 `SaveChangesInterceptor` 讓競態必定發生）：出餐時商品被刪除、同時建立同名商品、刪除時剛好有人出餐、核准時叫貨單剛好被取消、修改叫貨單時剛好被核准等，皆回傳正確的 404／409／400，**不會出現 500**。
+| 類別 | 驗證 |
+|---|---|
+| 收貨 | 分次收齊並寫入進貨紀錄；拒收不入庫也不算已收、要填原因；超過容差回 422；**容差在送出時固定**；數量超過欄位上限回 422 |
+| 併發 | **同時送出兩次收貨（第二次部分到貨）只入庫一次**；用舊版本號再送一次回 409；收貨與出餐同時改庫存，兩筆都算進去 |
+| 狀態 | 待核准、已結案的單不能收貨；整批拒收後不能修改或取消；沒有收貨紀錄的已核准單不能結案（要取消） |
+| 權限與稽核 | 員工可以收貨；下單者（建立或修改者）自己收貨時標記；老闆依系統設定；不能收他店的單 |
+| 連動 | 收貨後未到貨數量與建議叫貨量更新；結案後未到的量不算在途；結案的單在本週累計只算實收 |
 
-為了確認測試真的擋得住錯誤，曾刻意移除門市過濾、角色限制、商品樂觀鎖的強制更新、叫貨單的例外攔截、門市鎖等程式碼，對應的測試皆會失敗。
+**端對端測試**（7 個，Playwright）：單店小餐廳老闆直接叫貨；連鎖門市店長在規則內自行核准、超過上限轉給老闆；**店長設定尾牙備貨、看建議叫貨量、叫太多只提醒、老闆查得到紀錄**；**員工分批收貨並拒收爛掉的部分、店長結案**；商品出餐與下架；員工看不到金額；未登入回 401。
+
+**競態條件**（20 個，以 `SaveChangesInterceptor` 讓競態必定發生）：出餐時商品被刪除、同時建立同名商品、刪除時剛好有人出餐、核准時叫貨單剛好被取消、修改叫貨單時剛好被核准等，皆回傳正確的 404／409／400，**不會出現 500**。
+
+為了確認測試真的擋得住錯誤，曾刻意移除門市過濾、角色限制、商品樂觀鎖的強制更新、叫貨單的例外攔截、門市鎖、收貨的原子更新與強制更新叫貨單等程式碼，對應的測試皆會失敗。
 
 ```bash
 docker compose up -d   # 整合測試與 E2E 都需要 SQL Server
-dotnet test            # 一次執行全部 188 個測試
+dotnet test            # 一次執行全部 229 個測試
 ```
 
 ## 本機執行
@@ -306,10 +329,11 @@ src/InventoryApi/
 ├─ Services/      InventoryService（出餐扣庫存）、ProductService（商品與配方）、PurchaseOrderService（叫貨單）、
 │                 ApprovalPolicyService（核准規則管理）、ApprovalPolicyEvaluator（核准層級判斷，純邏輯）、
 │                 StockLevelService（庫存標準量、活動、修改紀錄）、StockLevelSnapshot（建議叫貨量的計算，純邏輯）、
+│                 GoodsReceiptService（收貨入庫）、
 │                 TaipeiCalendar（台灣時間的週界）、ServiceResult（共用的業務結果型別）
 ├─ Models/        Store、AppUser、Ingredient、Product、RecipeItem、StockLog、ServeRecord、
 │                 PurchaseOrder（含狀態轉換規則）、PurchaseOrderLine、StoreApprovalPolicy、SystemSetting、
-│                 StockLevelCampaign（含品項）、StockLevelChangeLog
+│                 StockLevelCampaign（含品項）、StockLevelChangeLog、GoodsReceipt（收貨單，含實收與拒收）
 ├─ Dtos/          請求與回應 DTO、欄位驗證（含小數位數驗證 DecimalPlacesAttribute）
 ├─ Data/          AppDbContext（關聯、約束名稱、種子資料）、DbErrors（辨識約束違反）、
 │                 UtcDateTimeConverter（讀出的時間一律標成 UTC）、StoreLock（門市層級的應用程式鎖）
@@ -329,10 +353,11 @@ tests/InventoryApi.Tests/
 ├─ StoreLockTests.cs           門市鎖的逾時、隔離與釋放
 ├─ StockLevelTests.cs          庫存標準量、庫存活動、修改紀錄、叫貨提醒的整合測試
 ├─ StockLevelSnapshotTests.cs  建議叫貨量計算的單元測試（不需要資料庫）
+├─ GoodsReceiptTests.cs        收貨入庫、拒收、短收結案的整合測試（含同時收貨的併發測試）
 └─ TestStores.cs、WeekBoundary.cs 建立獨立測試門市；避開週界的輔助工具
 tests/InventoryApi.E2E/
 ├─ ApiServerFixture.cs         把 API 當成獨立程式啟動（真實埠號、InventoryDb_E2E 資料庫）
-└─ BusinessFlowTests.cs        Playwright 端對端測試：6 個業務情境
+└─ BusinessFlowTests.cs        Playwright 端對端測試：7 個業務情境
 docs/
 ├─ phase2-purchasing-design.md 階段 2 設計文件
 └─ pull-requests/              各 PR 的說明（背景、設計決策、驗證方式、Code Review 紀錄）
