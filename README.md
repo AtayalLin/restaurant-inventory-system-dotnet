@@ -7,7 +7,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
-![xUnit](https://img.shields.io/badge/tests-229%20passed%20(xUnit%20%2B%20Playwright)-success)
+![xUnit](https://img.shields.io/badge/tests-248%20passed%20(xUnit%20%2B%20Playwright)-success)
 
 ## 功能
 
@@ -19,7 +19,7 @@
 | `GET /api/ingredients/{id}` | 查詢單一食材 | ✅ | 自己門市 | 自己門市 |
 | `POST /api/ingredients` | 新增食材（欄位驗證、同門市名稱不可重複） | ✅ 需指定門市 | 自己門市，**不可設定單價與強制最低量** | ❌ 403 |
 | `PUT /api/ingredients/{id}` | 修改食材（樂觀鎖，需帶 `rowVersion`；單位建立後不可修改；安全庫存與最大庫存量的變動留紀錄） | ✅ | 自己門市；**總部管理的食材**不可改名、改單價、改最低訂購量 | ❌ 403 |
-| `DELETE /api/ingredients/{id}` | 刪除食材（配方、叫貨單、庫存活動使用中則拒絕） | ✅ | 自己門市；總部管理的食材不可刪除 | ❌ 403 |
+| `DELETE /api/ingredients/{id}` | 刪除食材（配方、叫貨單、庫存活動使用中，或已有出餐、進貨紀錄則拒絕） | ✅ | 自己門市；總部管理的食材不可刪除 | ❌ 403 |
 | `GET /api/products`、`GET /api/products/{id}` | 列出／查詢商品與配方 | 全部門市 | 自己門市 | 自己門市 |
 | `POST /api/products` | 新增商品：老闆建立**總部商品**，店長建立**店限定商品** | ✅ 需指定門市 | 自己門市 | ❌ 403 |
 | `PUT /api/products/{id}` | 修改名稱與整份配方（樂觀鎖，需帶 `rowVersion`） | ✅ | 只限店限定商品 | ❌ 403 |
@@ -42,6 +42,10 @@
 | `GET /api/stock-level-campaigns` | 列出庫存活動（預設只列出還沒結束的；`includeEnded`、`storeId`、`take`） | 全部門市 | 自己門市 | ❌ 403 |
 | `POST`、`PUT`、`DELETE /api/stock-level-campaigns/{id}` | 庫存活動：**一次調整多項食材**的安全庫存與最大庫存量，到期自動回復（同一項食材的期間不可重疊；PUT 需 `rowVersion`、DELETE 需 `If-Match`） | ✅ 需指定門市 | 自己門市 | ❌ 403 |
 | `GET /api/stock-level-history?ingredientId=&take=` | 庫存標準量的修改紀錄（誰、什麼時候、從多少改成多少） | 全部門市 | 自己門市 | ❌ 403 |
+| `GET /api/reports/daily-summary?from=&to=` | **每日營運快報**：份數、營業額、食材成本率、進貨金額，和上週同一天比較 | 指定門市或全部合計 | 自己門市 | ❌ 403 |
+| `GET /api/reports/product-sales?from=&to=` | 商品銷售排行：成本率、毛利、營業額占比 | 同上 | 自己門市 | ❌ 403 |
+| `GET /api/reports/consumption?from=&to=` | 食材消耗：理論用量、進貨量、調整量、理論成本 | 同上 | 自己門市 | ❌ 403 |
+| `GET /api/reports/low-stock` | 低庫存清單與建議叫貨量（只有數量） | 同上 | 自己門市 | 自己門市 |
 
 除了登入以外，所有 API 都需要在標頭帶上 `Authorization: Bearer {token}`。
 
@@ -166,6 +170,19 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 - **收貨與出餐同時改庫存**：以 `Stock = Stock + 實收` 原子更新，不會蓋掉對方扣掉的量；依食材 Id 排序更新，避免死結
 - 下單者自己收貨時標記起來供稽核；小餐廳的老闆在系統設定開啟時也可以收貨
 
+### 12. 營運報表：數字不會因為之後改價而改變
+
+報表規劃先調查 Toast、Square、Restaurant365、MarketMan、iCHEF 的做法（每天看快報、每週看商品排行與食材成本率、連鎖看門市比較），再對照系統現有的資料，分成兩個 PR。
+
+- **四支報表**：每日營運快報（和上週同一天比較）、商品銷售排行（成本率、毛利）、食材消耗（理論用量）、低庫存清單（員工也看得到，只有數量）
+- **存下「當時」的值**：出餐存下當時的售價與每份成本，庫存異動存下當時的單價。之後改價或漲價，過去的報表不變；兩份報表的成本合計對得起來（有測試驗證）
+- **帳要對得起來**：手動調整庫存（例如盤點短少）與期初庫存也留下紀錄，「進貨 − 用量 ＋ 調整 ＝ 庫存變化」
+- **台灣時間切日在資料庫完成**：查詢條件用 UTC 範圍（讓索引用得到），分組時才換成台灣日期，只傳回每天一列
+
+### 13. Code Review 核心檢查清單
+
+把 PR 2-1～2-4 的 review 一再發現的問題（例如「只改明細時版本號沒更新」發生了三次），整理成 [核心檢查清單](docs/review-checklist.md)：每一項都有「為什麼重要」的實際例子與「怎麼確認」，附名詞解釋，技術主管與初階工程師都看得懂。每個 PR 依清單逐項檢查並附上證據。
+
 ## 開發中：階段 2 叫貨、進貨與報表
 
 補上「叫貨 → 核准 → 收貨入庫 → 報表」的完整流程：老闆（總部）替各分店設定核准規則，店長在規則內自行核准；支援分次到貨、短收結案、超收容差；權限與流程都對照過 Toast、Oracle、Restaurant365 等系統的做法。
@@ -177,7 +194,8 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 2-3 | 核准規則：金額上限、防拆單、活動規則一次套用多家門市；店長在規則內自行核准，超出轉給老闆；Playwright E2E（[PR 說明](docs/pull-requests/2-3-approval-policies.md)） | ✅ 完成 |
 | 2-3b | 庫存標準量：最大庫存量、庫存活動（一次調整多項食材）、建議叫貨量、修改紀錄（[PR 說明](docs/pull-requests/2-3b-stock-levels.md)） | ✅ 完成 |
 | 2-4 | 收貨入庫：分次收貨、拒收與原因、短收結案、超收容差（[PR 說明](docs/pull-requests/2-4-goods-receipts.md)） | ✅ 完成 |
-| 2-5 | 出餐紀錄與報表 API（EF Core） | 下一步 |
+| 2-5 | 營運報表：每日快報、商品排行、食材消耗、低庫存；成本快照（[PR 說明](docs/pull-requests/2-5-reports.md)） | ✅ 完成 |
+| 2-5b | 連鎖總部報表：門市比較、庫存價值、進貨與收貨稽核、拆單標記 | 下一步 |
 | 2-6～2-7 | Dapper 對照、索引優化 | 規劃中 |
 
 **設計原則**：同一套系統要讓大型連鎖與中小型餐廳都能使用、可依需求調整，每條業務規則都先參考業界做法（見設計文件「設計原則」一節）。
@@ -201,10 +219,10 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ## 測試
 
-229 個測試：
+248 個測試：
 
-- **222 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量的 63 個單元測試不需要資料庫
-- **7 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程
+- **240 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間換算的 67 個單元測試不需要資料庫
+- **8 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程
 
 **出餐扣庫存**（5 個，直接呼叫 Service）：
 
@@ -277,7 +295,16 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 權限與稽核 | 員工可以收貨；下單者（建立或修改者）自己收貨時標記；老闆依系統設定；不能收他店的單 |
 | 連動 | 收貨後未到貨數量與建議叫貨量更新；結案後未到的量不算在途；結案的單在本週累計只算實收 |
 
-**端對端測試**（7 個，Playwright）：單店小餐廳老闆直接叫貨；連鎖門市店長在規則內自行核准、超過上限轉給老闆；**店長設定尾牙備貨、看建議叫貨量、叫太多只提醒、老闆查得到紀錄**；**員工分批收貨並拒收爛掉的部分、店長結案**；商品出餐與下架；員工看不到金額；未登入回 401。
+**營運報表**（14 個 HTTP 整合測試、4 個台灣時間換算的單元測試）：
+
+| 類別 | 驗證 |
+|---|---|
+| 正確性 | 營業額、成本率、毛利、占比、與上週同一天比較；**台灣時間切日**（UTC 23:30 屬於台灣的隔天）；沒營業的日子不會除以 0 |
+| 快照 | **之後改價或漲價不影響過去的報表**；商品排行與食材消耗的成本合計一致；昂貴食材的成本不會溢位 |
+| 帳 | 期初庫存與手動調整都有紀錄，進貨 − 用量 ＋ 調整 ＝ 庫存變化；有出餐或進貨紀錄的食材不能刪除 |
+| 權限 | 員工只能看低庫存清單；店長只看自己門市；老闆可指定門市或看全部 |
+
+**端對端測試**（8 個，Playwright）：**店長出餐後看商品銷售排行與成本率、員工只看得到低庫存清單**；單店小餐廳老闆直接叫貨；連鎖門市店長在規則內自行核准、超過上限轉給老闆；**店長設定尾牙備貨、看建議叫貨量、叫太多只提醒、老闆查得到紀錄**；**員工分批收貨並拒收爛掉的部分、店長結案**；商品出餐與下架；員工看不到金額；未登入回 401。
 
 **競態條件**（20 個，以 `SaveChangesInterceptor` 讓競態必定發生）：出餐時商品被刪除、同時建立同名商品、刪除時剛好有人出餐、核准時叫貨單剛好被取消、修改叫貨單時剛好被核准等，皆回傳正確的 404／409／400，**不會出現 500**。
 
@@ -285,7 +312,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ```bash
 docker compose up -d   # 整合測試與 E2E 都需要 SQL Server
-dotnet test            # 一次執行全部 229 個測試
+dotnet test            # 一次執行全部 248 個測試
 ```
 
 ## 本機執行
@@ -325,11 +352,11 @@ src/InventoryApi/
 ├─ Controllers/   AuthController（登入）、IngredientsController、ProductsController、PurchaseOrdersController、
 │                 ApprovalPoliciesController（核准規則）、SettingsController（系統設定）、
 │                 StockLevelCampaignsController（庫存活動）、StockLevelHistoryController（標準量修改紀錄）、
-│                 ServeController（出餐）、ApiControllerBase（共用：把 Service 結果轉成 HTTP 回應）
+│                 ReportsController（營運報表）、ServeController（出餐）、ApiControllerBase（共用：把 Service 結果轉成 HTTP 回應）
 ├─ Services/      InventoryService（出餐扣庫存）、ProductService（商品與配方）、PurchaseOrderService（叫貨單）、
 │                 ApprovalPolicyService（核准規則管理）、ApprovalPolicyEvaluator（核准層級判斷，純邏輯）、
 │                 StockLevelService（庫存標準量、活動、修改紀錄）、StockLevelSnapshot（建議叫貨量的計算，純邏輯）、
-│                 GoodsReceiptService（收貨入庫）、
+│                 GoodsReceiptService（收貨入庫）、ReportService（營運報表）、
 │                 TaipeiCalendar（台灣時間的週界）、ServiceResult（共用的業務結果型別）
 ├─ Models/        Store、AppUser、Ingredient、Product、RecipeItem、StockLog、ServeRecord、
 │                 PurchaseOrder（含狀態轉換規則）、PurchaseOrderLine、StoreApprovalPolicy、SystemSetting、
@@ -354,12 +381,15 @@ tests/InventoryApi.Tests/
 ├─ StockLevelTests.cs          庫存標準量、庫存活動、修改紀錄、叫貨提醒的整合測試
 ├─ StockLevelSnapshotTests.cs  建議叫貨量計算的單元測試（不需要資料庫）
 ├─ GoodsReceiptTests.cs        收貨入庫、拒收、短收結案的整合測試（含同時收貨的併發測試）
+├─ ReportTests.cs              營運報表的整合測試（切日、快照、帳對得起來、權限）
+├─ TaipeiCalendarTests.cs      台灣時間換算的單元測試
 └─ TestStores.cs、WeekBoundary.cs 建立獨立測試門市；避開週界的輔助工具
 tests/InventoryApi.E2E/
 ├─ ApiServerFixture.cs         把 API 當成獨立程式啟動（真實埠號、InventoryDb_E2E 資料庫）
-└─ BusinessFlowTests.cs        Playwright 端對端測試：7 個業務情境
+└─ BusinessFlowTests.cs        Playwright 端對端測試：8 個業務情境
 docs/
 ├─ phase2-purchasing-design.md 階段 2 設計文件
+├─ review-checklist.md         Code Review 核心檢查清單（附名詞解釋）
 └─ pull-requests/              各 PR 的說明（背景、設計決策、驗證方式、Code Review 紀錄）
 ```
 

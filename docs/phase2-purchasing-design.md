@@ -252,6 +252,39 @@ stateDiagram-v2
 
 業界查證的結果（誠實說明）：「依日期區間設定標準量」與「標準量修改紀錄」都沒有找到廠商的功能文件，屬於指南中的常見建議；「建議叫貨量扣除已叫未到的量」只有 Oracle、Crunchtime 的文件明確寫出，而且都沒有逐一列出單據狀態，上表是依各家用詞對應到本系統的狀態。
 
+### 3.8 報表規劃（2026-12-03 定案，PR 2-5、2-5b）
+
+**業界常用的報表**（調查 Toast、Square、Restaurant365、MarketMan、iCHEF 的文件與指南；多數是廠商部落格，成本率目標值只能當參考）：
+
+| 頻率 | 報表 | 本系統 |
+|---|---|---|
+| 每天 | 營運快報（Flash report）：當天營業額、成本率，和上週同一天比較 | ✅ PR 2-5 每日營運快報 |
+| 每週 | 商品銷售排行（product mix），搭配每項商品的毛利 | ✅ PR 2-5 商品銷售排行 |
+| 每週 | 食材成本率、理論用量 vs 實際用量 | ✅ PR 2-5 食材消耗（理論用量）；實際用量需要盤點 → 後續 |
+| 每週 | 進貨報表、單價變動、損耗 | PR 2-5b 進貨與收貨稽核；單價變動需要供應商資料表、損耗需要損耗登記 → 後續 |
+| 每月 | 損益表、主要成本（食材＋人事） | 需要會計與排班薪資資料 → 後續 |
+| 連鎖 | 門市比較（同一套指標並排，成本率搭配營業額規模） | PR 2-5b |
+
+**PR 2-5（小店每天用的報表）**
+
+| 報表 | 內容 | 誰可以看 |
+|---|---|---|
+| 每日營運快報 `daily-summary` | 每天的出餐份數、營業額、食材成本、成本率、進貨金額，和上週同一天比較；期間內沒有營業的日子也列出 | 老闆、店長 |
+| 商品銷售排行 `product-sales` | 每項商品的份數、營業額、食材成本、成本率、毛利、營業額占比，依營業額排序 | 老闆、店長 |
+| 食材消耗 `consumption` | 每項食材的理論用量（出餐依配方扣的量）、進貨量、手動調整量、理論成本；**進貨 − 用量 ＋ 調整 ＝ 庫存變化** | 老闆、店長 |
+| 低庫存清單 `low-stock` | 低於今天有效的安全庫存的食材，附上建議叫貨量與未到貨數量（只有數量） | 所有角色 |
+
+**共同規則**：
+
+- 期間以**台灣日期**計算，頭尾都包含，最多 366 天，日期介於 2000～2100 年
+- **營業額與成本用「當時」的值**：出餐紀錄存下當時的售價與每份成本；庫存異動紀錄存下當時的單價（出餐是食材當時的單價，進貨是叫貨單上的單價）。之後改價或食材漲價，過去的報表不會跟著變，而且商品銷售排行的食材成本與食材消耗的理論成本**用同一個基準，兩份報表對得起來**
+- **手動調整庫存也留下異動紀錄**（類型「調整」，包含建立食材時的期初庫存），食材消耗報表才對得起帳
+- 金額先加總精確值，輸出時才四捨五入到小數 2 位；百分比四捨五入到小數 1 位；分母為 0 時回傳 null（不會除以 0）
+- 店長、員工只看得到自己門市；老闆可以指定門市，不指定＝全部門市的合計
+- **已有出餐或進貨紀錄的食材不能刪除**（與「有出餐紀錄的商品不能刪除」相同的原則）；只有期初庫存與手動調整紀錄的食材（例如建錯的）可以刪除，調整紀錄跟著一起刪除
+
+**PR 2-5b（連鎖總部用的報表）**：門市比較、庫存價值、進貨與收貨稽核（拒收原因、下單與收貨為同一人）、拆單事後標記（3.2 節）。
+
 ---
 
 ## 4. 資料模型
@@ -284,8 +317,8 @@ erDiagram
 | `PurchaseOrderLine` | 新增（PR 2-2） | 叫貨數量、累計實收數量、建單（或修改）當下的單價；同一張單同一食材只能出現一次；叫貨量必須大於 0（CHECK 約束） |
 | `GoodsReceipt`、`GoodsReceiptLine` | 新增（PR 2-4） | 每次收貨的人、時間、備註；是否與下單者為同一人；每一項的實收、拒收數量與拒收原因（CHECK：不可為負、不可都是 0、有拒收就要有原因） |
 | `PurchaseOrder` 的收貨欄位 | 新增（PR 2-4） | `OverReceiptTolerancePercent`（送出時固定的超收容差）；結案的操作者、時間與原因 |
-| `StockLog` | 加 `Type`、`GoodsReceiptId`（PR 2-4） | 區分出餐和進貨，進貨時連到收貨單；既有紀錄回填為出餐。`IngredientId` 的外鍵仍未補上（見第 11 節） |
-| `ServeRecord` | 新增（PR 2-1） | 每次出餐的商品、份數、門市、時間；有紀錄的商品不能刪除 |
+| `StockLog` | 加 `Type`、`GoodsReceiptId`（PR 2-4）；加 `UnitCost`、類型「調整」（PR 2-5） | 區分出餐、進貨、手動調整；進貨時連到收貨單；`UnitCost` 是異動當時的單價。`IngredientId` 的外鍵仍未補上（見第 11 節） |
+| `ServeRecord` | 新增（PR 2-1）；加 `UnitPrice`、`UnitCost`（PR 2-5） | 每次出餐的商品、份數、門市、時間，以及當時的售價與每份成本（`decimal(28,6)`）；有紀錄的商品不能刪除 |
 
 所有時間都存 UTC，報表以**台灣時間（UTC+8）**切日。讀取時一律標成 UTC（`UtcDateTimeConverter`，全域套用），API 輸出的時間都帶結尾的「Z」，前端才不會當成本地時間、差 8 小時。
 
@@ -310,9 +343,10 @@ erDiagram
 | `POST /api/purchase-orders/{id}/receipts` | 收貨入庫（PR 2-4，可以多次呼叫；需帶叫貨單的 `rowVersion`；回應附上叫貨單收貨後的狀態與新版本號） |
 | `GET /api/purchase-orders/{id}/receipts` | 這張單的收貨紀錄（PR 2-4；不含金額，員工也看得到） |
 | `POST /api/purchase-orders/{id}/close` | 短收結案（PR 2-4；必須填原因；已核准但沒有任何收貨紀錄的單請改用取消） |
-| `GET /api/reports/daily-serves?from=&to=` | 每日各商品出餐份數 |
-| `GET /api/reports/consumption?from=&to=` | 各食材消耗量 |
-| `GET /api/reports/low-stock` | 低於安全庫存的食材與建議叫貨量 |
+| `GET /api/reports/daily-summary?from=&to=&storeId=` | 每日營運快報（PR 2-5；老闆、店長） |
+| `GET /api/reports/product-sales?from=&to=&storeId=` | 商品銷售排行（PR 2-5；老闆、店長） |
+| `GET /api/reports/consumption?from=&to=&storeId=` | 食材消耗：理論用量、進貨量、調整量、理論成本（PR 2-5；老闆、店長） |
+| `GET /api/reports/low-stock?storeId=` | 低於安全庫存的食材與建議叫貨量（PR 2-5；所有角色） |
 
 錯誤格式沿用 ProblemDetails（`application/problem+json`）：400 輸入錯誤、401 未登入、403 無權限、404 不存在或屬於他店、409 狀態衝突、422 違反業務規則、428 刪除時沒帶版本號、503 同一門市正在處理相同的操作（等太久，請稍後再試）。
 
@@ -425,10 +459,10 @@ erDiagram
 | 庫存標準量 | 店長設定最大庫存量後回應附上建議叫貨量；**扣除待核准與已核准在途（分開顯示）**；超收不抵掉其他單；活動期間套用活動的安全庫存與最大庫存量、期間外回到平常值；**同一項食材的活動期間重疊時拒絕（同時建立也一樣）**；新增、修改、活動異動都有紀錄，刪除後仍看得懂；超過最大庫存量只提醒不阻擋，修改叫貨單時不重複計算自己；用於活動的食材不能刪除 |
 | 收貨 | 分兩次收齊後變成「已到齊」並寫入進貨的異動紀錄；拒收不入庫也不算已收；部分到貨後結案；超出容差回 422；**容差在送出時固定**；下單與收貨為同一人時有標記；**同時送出兩次收貨（第二次部分到貨），只入庫一次**；**收貨與出餐同時改庫存，兩筆都算進去**；整批拒收後不能修改或取消；沒有收貨紀錄的單不能結案；結案的單在本週累計只算實收 |
 | 權限 | 員工建單回 403；店長操作他店叫貨單回 404；店長核准超出規則的單回 403；店長修改核准規則回 403 |
-| 報表 | 數字正確；**台灣時間跨日邊界**（UTC 23:30 屬於台灣的隔天）；店長看不到他店資料 |
+| 報表 | 數字正確；**台灣時間跨日邊界**（UTC 23:30 屬於台灣的隔天）；**之後改價或漲價不影響過去的報表**；兩份報表的成本對得起來；進貨 − 用量 ＋ 調整 ＝ 庫存變化；沒有營業的日子不會除以 0；店長看不到他店資料；員工只能看低庫存清單 |
 | EF Core 與 Dapper | 同一批資料下，兩個版本的結果完全相同 |
 
-**測試數量**：階段 1 結束時 18 個；PR 2-1 完成後 53 個；PR 2-2 完成後 102 個；PR 2-3 完成後 152 個；PR 2-3b 完成後 188 個；PR 2-4 完成後 **229 個**（整合與單元測試 222 個、Playwright E2E 7 個）。原本預估階段 2 全部完成約 90 個，實際已超過。
+**測試數量**：階段 1 結束時 18 個；PR 2-1 完成後 53 個；PR 2-2 完成後 102 個；PR 2-3 完成後 152 個；PR 2-3b 完成後 188 個；PR 2-4 完成後 229 個；PR 2-5 完成後 **248 個**（整合與單元測試 240 個、Playwright E2E 8 個）。原本預估階段 2 全部完成約 90 個，實際已超過。
 
 **「同時送出」的測試做法**（PR 2-3）：門市鎖會讓第二個請求等第一個請求的交易結束，用攔截器插隊會讓兩邊互相等待，所以改為**真的同時送出兩個請求、重複 5 輪**。這類測試有機率性，因此以「拿掉鎖時測試必定失敗」確認它真的抓得到問題（連續 3 次都失敗）。
 
@@ -449,9 +483,10 @@ erDiagram
 - [x] **2-3** 核准規則：金額上限、每週累計上限、平常規則與活動規則（可一次套用多家門市），店長在規則內核准，超出轉給老闆；系統設定「老闆可以建單」；Playwright E2E → [PR 說明](pull-requests/2-3-approval-policies.md)
 - [x] **2-3b** 庫存標準量：店長維護最大庫存量與庫存活動（一次調整多項食材）、修改紀錄、建議叫貨量、叫貨超量提醒 → [PR 說明](pull-requests/2-3b-stock-levels.md)
 - [x] **2-4** 收貨入庫：分次收貨、拒收與原因、短收結案、超收容差（送出時固定）、併發防護 → [PR 說明](pull-requests/2-4-goods-receipts.md)
-- [ ] **2-5** 出餐紀錄與報表 API（EF Core）
+- [x] **2-5** 營運報表（EF Core）：每日營運快報、商品銷售排行、食材消耗、低庫存清單；出餐與庫存異動的成本快照 → [PR 說明](pull-requests/2-5-reports.md)
+- [ ] **2-5b** 連鎖總部報表：門市比較、庫存價值、進貨與收貨稽核、拆單事後標記
 - [ ] **2-6** 同一支報表的 Dapper 版本與結果一致性測試
-- [ ] **2-7** 加入索引，比較前後的執行計畫（附邏輯讀取次數對照）
+- [ ] **2-7** 加入索引，比較前後的執行計畫（附邏輯讀取次數對照）。已知需要的索引：`ServeRecords(StoreId, CreatedAt)`、`StockLogs(IngredientId, CreatedAt)`、`StockLogs(CreatedAt)`、`GoodsReceipts(StoreId, ReceivedAt)`
 
 ---
 
@@ -460,7 +495,12 @@ erDiagram
 - **退貨單**：品質不符的品項目前記錄拒收數量與原因（PR 2-4），還沒有正式的退貨單與供應商折讓流程
 - **收貨單不能修改**（PR 2-4）：收錯了要用之後的庫存調整處理，庫存調整列為後續功能
 - **死結時回 500**（PR 2-4）：例如同一張單同時被修改與收貨，SQL Server 判定死結時犧牲的一方會得到 500（機率很低）。EF Core 的自動重試（`EnableRetryOnFailure`）與本專案明確開啟的交易不相容，之後與部署一起處理
-- **`StockLogs.IngredientId` 沒有外鍵**：階段 1 留下的設計。既有資料庫可能已有指向已刪除食材的紀錄，補外鍵前要先決定這些紀錄怎麼處理
+- **`StockLogs.IngredientId` 沒有外鍵**：階段 1 留下的設計。既有資料庫可能已有指向已刪除食材的紀錄，補外鍵前要先決定這些紀錄怎麼處理；PR 2-5 之前刪除的食材，它的出餐紀錄不會出現在食材消耗報表
+- **食材沒有「停用」功能**（PR 2-5）：已有出餐或進貨紀錄的食材不能刪除，暫時的替代做法是把安全庫存設為 0（不會出現在低庫存清單）。之後加上停用旗標，讓停用的食材不出現在選單與報表
+- **既有資料的成本快照是推估值**（PR 2-5）：遷移前的出餐紀錄用「目前」的售價與配方成本回填，遷移前調過價的期間，報表數字與當時實際收的錢不同；進貨紀錄用叫貨單上的單價，是真實值
+- **異動紀錄沒有操作者**（PR 2-5）：手動調整庫存的紀錄看不出是誰調的（食材的修改紀錄只記錄安全庫存與最大庫存量）
+- **實際用量與差異分析**：需要盤點功能（業界的「理論 vs 實際用量」報表）
+- **損耗、人事成本、損益表**：需要損耗登記、排班薪資、會計資料
 - **收貨單價**：入庫時沿用叫貨單價，還沒有處理「發票價格和叫貨價格不同」的情況
 - **供應商**：目前沒有供應商資料表，叫貨單不區分供應商，也沒有「核可供應商」清單
 - **主菜單派發**：總部商品目前要逐店建立，還不能一次派發到多家門市
@@ -527,6 +567,19 @@ erDiagram
 - [Split purchase order red flag detection](https://zs-weng.github.io/blog/posts/2023-03-29-split-purchase/index.html)：同供應商、時間相近的單合併計算後比較門檻
 - [MarketMan：Restaurant purchasing software](https://marketman.com/platform/restaurant-purchasing-software-and-order-management)：採購核准與預算
 - [Supy：Restaurant purchasing software guide](https://supy.io/blog/learn-restaurant-purchasing-software-guide)：核准規則可依門市或金額設定
+
+**報表（2026-12-03，PR 2-5）**
+
+- [Toast：Restaurant flash report](https://pos.toasttab.com/blog/on-the-line/restaurant-flash-report)：每天的營運快報
+- [Toast：Restaurant POS reports](https://pos.toasttab.com/blog/on-the-line/restaurant-pos-reports)：銷售摘要、商品銷售排行要搭配毛利
+- [Toast：Reporting best practices](https://support.toasttab.com/en/article/Reporting-Best-Practices-Weekly-Monthly-Quarterly-Reports?lang=en_US)：每日、每週、每月的報表節奏
+- [Square：Daily sales summary](https://squareup.com/help/au/en/article/8579-review-daily-sales-for-your-restaurant)：和上週、去年同一天比較
+- [Restaurant365：5 restaurant KPIs to track weekly](https://www.restaurant365.com/blog/5-restaurant-kpis-to-track-weekly/)：食材成本率、庫存週轉
+- [Restaurant365：Location comparison](https://docs.restaurant365.com/docs/location-comparison)：門市比較
+- [Restaurant365：Theoretical vs actual variance](https://docs.restaurant365.com/docs/theoretical-vs-actual-report)：理論用量＝賣出份數 × 配方
+- [xtraCHEF（Toast）：Actual vs theoretical analysis](https://support.toasttab.com/en/article/xtraCHEF-Get-Started-With-Actual-vs-Theoretical-Analysis-Reports)：理論用量與實際用量的比較
+- [MarketMan：10 restaurant metrics](https://marketman.com/blog/10-restaurant-metrics)：食材成本率的計算
+- [iCHEF：Analytics management](https://www.ichefpos.com/en-sg/analytics-management)：業績儀表板、時段分析
 
 **庫存標準量與建議叫貨量（2026-12-02，PR 2-3b）**
 
