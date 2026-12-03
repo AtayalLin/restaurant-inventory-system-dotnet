@@ -171,6 +171,46 @@ public class BusinessFlowTests(ApiServerFixture server)
     }
 
     [Fact]
+    public async Task 營運報表_出餐後店長看商品銷售排行與成本率_員工只看得到低庫存清單()
+    {
+        await using var manager = await server.LoginAsAsync("manager1");
+        await using var staff = await server.LoginAsAsync("staff1");
+        await using var boss = await server.LoginAsAsync("boss");
+
+        // 1. 準備：老闆設定食材單價（每公克 0.1 元），店長建立店限定商品「E2E 炒麵」（售價 80、麵 300g＝成本 30）
+        var noodle = await (await boss.PostAsync("/api/ingredients", Json(new
+        {
+            name = $"E2E麵-{Guid.NewGuid():N}"[..20], unit = "g", stock = 1000, safetyStock = 500, maxStockQty = 3000,
+            unitCost = 0.1, storeId = HeadStore,
+        }))).JsonBodyAsync();
+        var noodleId = noodle.GetProperty("id").GetInt32();
+        var product = await (await manager.PostAsync("/api/products", Json(new
+        {
+            name = $"E2E炒麵-{Guid.NewGuid():N}"[..20], price = 80,
+            recipe = new[] { new { ingredientId = noodleId, quantity = 300 } },
+        }))).JsonBodyAsync();
+        var productId = product.GetProperty("id").GetInt32();
+
+        // 2. 出餐 3 份：麵用掉 900g，剩 100g，低於安全庫存 500g。
+        //    出餐前後各取一次台灣日期：剛好跨過午夜時，查詢期間仍包含這筆出餐
+        var before = InventoryApi.Services.TaipeiCalendar.ToTaipeiDate(DateTime.UtcNow).ToString("yyyy-MM-dd");
+        Assert.Equal(200, (await manager.PostAsync($"/api/products/{productId}/serve", Json(new { quantity = 3 }))).Status);
+        var today = InventoryApi.Services.TaipeiCalendar.ToTaipeiDate(DateTime.UtcNow).ToString("yyyy-MM-dd");
+
+        // 3. 店長看商品銷售排行：3 份、營業額 240、食材成本 90、成本率 37.5%
+        var sales = await (await manager.GetAsync($"/api/reports/product-sales?from={before}&to={today}")).JsonBodyAsync();
+        var row = sales.EnumerateArray().Single(r => r.GetProperty("productId").GetInt32() == productId);
+        Assert.Equal((3, 240m, 90m, 37.5m), (row.GetProperty("servings").GetInt32(), row.GetProperty("sales").GetDecimal(),
+            row.GetProperty("foodCost").GetDecimal(), row.GetProperty("foodCostPercent").GetDecimal()));
+
+        // 4. 員工看不到營業額與成本，但看得到低庫存清單（建議叫貨量＝3000 − 100＝2900）
+        Assert.Equal(403, (await staff.GetAsync($"/api/reports/daily-summary?from={today}&to={today}")).Status);
+        var lowStock = await (await staff.GetAsync("/api/reports/low-stock")).JsonBodyAsync();
+        var noodleRow = lowStock.EnumerateArray().Single(r => r.GetProperty("ingredientId").GetInt32() == noodleId);
+        Assert.Equal(2900m, noodleRow.GetProperty("suggestedOrderQty").GetDecimal());
+    }
+
+    [Fact]
     public async Task 商品與出餐_總部建立商品_店長出餐_有出餐紀錄不能刪除_下架後不能出餐()
     {
         await using var boss = await server.LoginAsAsync("boss");
