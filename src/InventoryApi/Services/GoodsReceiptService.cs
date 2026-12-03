@@ -101,6 +101,7 @@ public class GoodsReceiptService(AppDbContext db, TimeProvider clock)
                 Change = line.AcceptedQty,
                 Reason = $"進貨：叫貨單 #{order.Id}",
                 Type = StockLogType.Receive,
+                UnitCost = orderLines[line.IngredientId].UnitCost,   // 叫貨單上的單價（PR 2-5，報表用）
                 GoodsReceipt = receipt,
                 CreatedAt = now,
             });

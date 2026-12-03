@@ -14,7 +14,7 @@ public record Shortage(int IngredientId, string Name, decimal Required, decimal 
 public record ServeResult(ServeStatus Status, List<Shortage>? Shortages = null);
 
 /// <summary>庫存相關的業務邏輯（對應 Spring Boot 版的 InventoryService）</summary>
-public class InventoryService(AppDbContext db)
+public class InventoryService(AppDbContext db, TimeProvider clock)
 {
     private const int MaxRetries = 3;   // 樂觀鎖衝突時最多重試次數
 
@@ -48,6 +48,9 @@ public class InventoryService(AppDbContext db)
             if (shortages.Count > 0)
                 return new ServeResult(ServeStatus.InsufficientStock, shortages);
 
+            // 出餐時間透過 TimeProvider 取得（與收貨相同）：報表依台灣日期把出餐與進貨放在同一天比較，兩邊的時間來源要一致
+            var now = clock.GetUtcNow().UtcDateTime;
+
             // 全部足夠才開始扣，並為每一項寫一筆庫存異動紀錄
             foreach (var item in product.Recipe)
             {
@@ -57,6 +60,8 @@ public class InventoryService(AppDbContext db)
                 {
                     IngredientId = item.IngredientId,
                     Change = -used,
+                    UnitCost = item.Ingredient.UnitCost,   // 當時的單價（PR 2-5，食材消耗報表用）
+                    CreatedAt = now,
                     Reason = $"出餐：{product.Name} x{quantity}"
                 });
             }
@@ -68,6 +73,10 @@ public class InventoryService(AppDbContext db)
                 StoreId = product.StoreId,
                 ProductId = product.Id,
                 Quantity = quantity,
+                // 出餐當時的售價與每份成本（PR 2-5）：之後改價或食材漲價，過去的營業額與成本率不會跟著變
+                UnitPrice = product.Price,
+                UnitCost = product.Recipe.Sum(r => r.Quantity * r.Ingredient!.UnitCost),
+                CreatedAt = now,
             });
 
             try

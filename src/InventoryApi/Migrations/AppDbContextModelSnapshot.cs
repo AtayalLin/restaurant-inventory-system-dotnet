@@ -588,6 +588,14 @@ namespace InventoryApi.Migrations
                     b.Property<int>("StoreId")
                         .HasColumnType("int");
 
+                    b.Property<decimal>("UnitCost")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ProductId");
@@ -793,13 +801,17 @@ namespace InventoryApi.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<decimal>("UnitCost")
+                        .HasPrecision(10, 4)
+                        .HasColumnType("decimal(10,4)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("GoodsReceiptId");
 
                     b.ToTable("StockLogs", t =>
                         {
-                            t.HasCheckConstraint("CK_StockLogs_Type", "[Type] IN ('Serve', 'Receive')");
+                            t.HasCheckConstraint("CK_StockLogs_Type", "[Type] IN ('Serve', 'Receive', 'Adjust')");
                         });
                 });
 

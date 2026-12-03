@@ -25,6 +25,7 @@ builder.Services.AddScoped<PurchaseOrderService>();   // 叫貨單（PR 2-2）
 builder.Services.AddScoped<ApprovalPolicyService>();  // 核准規則（PR 2-3）
 builder.Services.AddScoped<StockLevelService>();      // 庫存標準量（PR 2-3b）
 builder.Services.AddScoped<GoodsReceiptService>();    // 收貨入庫（PR 2-4）
+builder.Services.AddScoped<ReportService>();          // 營運報表（PR 2-5）
 
 // ---------- 認證：JWT ----------
 

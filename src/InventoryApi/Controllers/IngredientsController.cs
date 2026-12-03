@@ -19,7 +19,7 @@ namespace InventoryApi.Controllers;
 [ApiController]                   // 自動驗證 DTO，失敗時回傳 400 ProblemDetails
 [Route("api/[controller]")]
 [Authorize]                       // 全域已預設要求登入，這裡明確標示方便閱讀
-public class IngredientsController(AppDbContext db, StockLevelService stockLevels) : ControllerBase   // 由 DI 注入
+public class IngredientsController(AppDbContext db, StockLevelService stockLevels, TimeProvider clock) : ControllerBase   // 由 DI 注入
 {
     // GET /api/ingredients：列出目前使用者可見的食材（AsNoTracking：唯讀查詢，不追蹤變更，效能較好）
     [HttpGet]
@@ -67,6 +67,9 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
         var level = await stockLevels.GetSnapshotAsync(ingredient);
         db.Ingredients.Add(ingredient);
         stockLevels.LogIngredientCreated(ingredient, User.GetUserId());   // 初始值也留紀錄，與食材在同一次 SaveChanges 寫入
+
+        // 食材與期初庫存的異動紀錄在同一個交易：異動紀錄要用到食材的 Id，必須等食材寫入後才知道
+        await using var transaction = await db.Database.BeginTransactionAsync();
         try
         {
             await db.SaveChangesAsync();
@@ -76,6 +79,13 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
             // 第二道防線：檢查之後、寫入之前，剛好有人新增了同名食材
             return Problem(statusCode: 409, title: DuplicateNameMessage);
         }
+        // 期初庫存也寫一筆調整紀錄（PR 2-5）：食材消耗報表的「進貨 − 用量 ＋ 調整」在建立當天也等於庫存變化
+        if (ingredient.Stock != 0)
+        {
+            db.StockLogs.Add(AdjustmentLog(ingredient.Id, ingredient.Stock, ingredient.UnitCost, "建立食材時的期初庫存"));
+            await db.SaveChangesAsync();
+        }
+        await transaction.CommitAsync();
 
         // 201 Created，並在 Location 標頭附上新資源的網址
         return CreatedAtAction(nameof(GetById), new { id = ingredient.Id }, ToResponse(ingredient, level));
@@ -114,7 +124,8 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
         // SaveChanges 時 EF Core 會產生 UPDATE … WHERE Id = @id AND RowVersion = @原始值，
         // 擋下「讀取之後、寫入之前」剛好被別人改掉的情況
         db.Entry(ingredient).Property(i => i.RowVersion).OriginalValue = req.RowVersion;
-        var (oldSafetyStock, oldMaxStockQty) = (ingredient.SafetyStock, ingredient.MaxStockQty);
+        var (oldSafetyStock, oldMaxStockQty, oldStock, oldUnitCost) =
+            (ingredient.SafetyStock, ingredient.MaxStockQty, ingredient.Stock, ingredient.UnitCost);
         req.ApplyTo(ingredient);   // ApplyTo 不會修改 StoreId：食材不能透過修改搬到別家門市
 
         // 沒帶最大庫存量時保留原值，所以要在套用之後才檢查（例如只調高安全庫存，超過了原本的最大庫存量）
@@ -122,6 +133,11 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
             return Problem(statusCode: 400, title: invalidLevel);
         // 標準量有變動時留紀錄，和食材的修改在同一次 SaveChanges 寫入
         stockLevels.LogIngredientChange(ingredient, oldSafetyStock, oldMaxStockQty, User.GetUserId());
+        // 手動調整庫存（例如盤點短少）也寫一筆異動紀錄（PR 2-5）：食材消耗報表的「進貨 − 用量 ＋ 調整」才等於庫存變化，
+        // 帳上看得出「少了 300g 是手動調整的」
+        // 單價用調整「之前」的值：同一次修改同時改了單價時，調整的是原本單價下的庫存
+        if (ingredient.Stock != oldStock)
+            db.StockLogs.Add(AdjustmentLog(ingredient.Id, ingredient.Stock - oldStock, oldUnitCost, "手動調整庫存"));
         var level = await stockLevels.GetSnapshotAsync(ingredient);   // 與新增相同：寫入之前算好
 
         try
@@ -158,6 +174,8 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
         const string usedByRecipe = "此食材仍被商品配方使用，無法刪除";
         const string usedByPurchaseOrder = "此食材已用於叫貨單，無法刪除";
         const string usedByCampaign = "此食材已用於庫存活動，請先從活動中移除（或刪除已結束的活動）";
+        const string hasStockLogs = "此食材已有出餐或進貨紀錄，刪除後報表會缺少它的歷史資料，因此無法刪除；" +
+                                    "如果不再使用，可以把安全庫存設為 0，就不會出現在低庫存清單";
         if (await db.RecipeItems.AnyAsync(r => r.IngredientId == id))
             return Problem(statusCode: 409, title: usedByRecipe);
         // 叫貨單（包含已取消的）是採購紀錄，必須保留；刪掉食材會讓單據上出現不存在的品項
@@ -165,6 +183,15 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
             return Problem(statusCode: 409, title: usedByPurchaseOrder);
         if (await db.StockLevelCampaignItems.AnyAsync(i => i.IngredientId == id))
             return Problem(statusCode: 409, title: usedByCampaign);
+        // 出餐與進貨紀錄是報表（食材消耗）的來源，與「有出餐紀錄的商品不能刪除」相同的原則（PR 2-5）。
+        // 只在程式檢查、沒有外鍵：這兩種紀錄只會由出餐（要有配方）或收貨（要有叫貨單）產生，
+        // 而配方與叫貨單都有外鍵擋住刪除，所以檢查之後、刪除之前不會冒出新的出餐或進貨紀錄
+        if (await db.StockLogs.AnyAsync(l => l.IngredientId == id && l.Type != StockLogType.Adjust))
+            return Problem(statusCode: 409, title: hasStockLogs);
+
+        // 只剩期初庫存與手動調整紀錄（例如建錯的食材）：跟著食材一起刪除，不留下指向不存在食材的紀錄。
+        // 檢查之後若剛好有人調整了庫存，食材的版本號會改變，下面的刪除會被樂觀鎖擋下（409）
+        db.StockLogs.RemoveRange(await db.StockLogs.Where(l => l.IngredientId == id).ToListAsync());
 
         db.Ingredients.Remove(ingredient);
         try
@@ -239,6 +266,17 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
         }
         return null;
     }
+
+    /// <summary>期初庫存或手動調整的異動紀錄（PR 2-5）。異動紀錄沒有操作者欄位（已知限制）</summary>
+    private StockLog AdjustmentLog(int ingredientId, decimal change, decimal unitCost, string reason) => new()
+    {
+        IngredientId = ingredientId,
+        Change = change,
+        Type = StockLogType.Adjust,
+        UnitCost = unitCost,
+        Reason = reason,
+        CreatedAt = clock.GetUtcNow().UtcDateTime,
+    };
 
     /// <summary>最大庫存量有設定（大於 0）時不可小於安全庫存；資料庫也有對應的 CHECK 約束</summary>
     /// <remarks>訊息附上兩個數值：舊版前端沒有最大庫存量欄位，修改時沒帶會保留原值，使用者要知道是哪個值擋住了</remarks>

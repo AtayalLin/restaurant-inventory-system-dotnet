@@ -37,7 +37,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         await using var db = CreateContextWithInterceptor(async other =>
             await other.Products.Where(p => p.Id == productId).ExecuteDeleteAsync());
 
-        var result = await new InventoryService(db).ServeAsync(productId, quantity: 1, storeId: HeadStoreId);
+        var result = await new InventoryService(db, TimeProvider.System).ServeAsync(productId, quantity: 1, storeId: HeadStoreId);
 
         Assert.Equal(ServeStatus.ProductNotFound, result.Status);
         Assert.Equal(99999m, await GetCabbageStockAsync());   // 整筆交易回滾，庫存沒有被扣
@@ -428,7 +428,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
     private const int ManagerUserId = 2;   // 種子帳號 manager1（總店店長）
 
     private static IngredientsController CreateIngredientsController(AppDbContext db) =>
-        new(db, new StockLevelService(db, TimeProvider.System));
+        new(db, new StockLevelService(db, TimeProvider.System), TimeProvider.System);
 
     private static T CampaignRequest<T>(params int[] ingredientIds) where T : StockLevelCampaignContent, new()
     {

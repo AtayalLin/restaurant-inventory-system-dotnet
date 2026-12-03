@@ -416,3 +416,28 @@ Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "reason": "供應商缺貨，剩下的不補" }
+
+### ==================== 營運報表（PR 2-5） ====================
+# 期間以台灣日期計算（含頭尾），最多 366 天；營業額與成本用出餐「當時」的售價與每份成本
+# 店長只看自己門市；老闆可以加 &storeId=1 指定門市，不指定＝全部門市合計；員工只能看低庫存清單
+# 日期請改成有出餐紀錄的期間（先執行第 8 個請求出餐）
+
+### 43. 每日營運快報：每天的份數、營業額、食材成本與成本率、進貨金額，和上週同一天比較
+GET {{host}}/api/reports/daily-summary?from=2026-12-01&to=2026-12-07
+Authorization: Bearer {{token}}
+
+### 44. 商品銷售排行：份數、營業額、成本率、毛利、營業額占比（依營業額由高到低）
+GET {{host}}/api/reports/product-sales?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{token}}
+
+### 45. 食材消耗：理論用量（出餐依配方扣的量）、進貨量、理論成本
+GET {{host}}/api/reports/consumption?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{token}}
+
+### 46. 低庫存清單：低於安全庫存的食材與建議叫貨量（員工也看得到，只有數量沒有金額）
+GET {{host}}/api/reports/low-stock
+Authorization: Bearer {{token}}
+
+### 47. 期間不合理：結束日期早於開始日期（應回 400）
+GET {{host}}/api/reports/daily-summary?from=2026-12-07&to=2026-12-01
+Authorization: Bearer {{token}}

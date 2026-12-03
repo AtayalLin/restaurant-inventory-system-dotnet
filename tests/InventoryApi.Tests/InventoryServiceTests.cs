@@ -20,7 +20,7 @@ public class InventoryServiceTests(DatabaseFixture fx)
         await ResetAsync(cabbage: 5000, pork: 3000, rice: 8000);
 
         await using var db = fx.CreateContext();
-        var result = await new InventoryService(db).ServeAsync(productId: 1, quantity: 2, storeId: null);
+        var result = await new InventoryService(db, TimeProvider.System).ServeAsync(productId: 1, quantity: 2, storeId: null);
 
         Assert.Equal(ServeStatus.Success, result.Status);
 
@@ -41,7 +41,7 @@ public class InventoryServiceTests(DatabaseFixture fx)
         await ResetAsync(cabbage: 100, pork: 50, rice: 8000);   // 高麗菜、豬肉片不夠出 2 份
 
         await using var db = fx.CreateContext();
-        var result = await new InventoryService(db).ServeAsync(productId: 1, quantity: 2, storeId: null);
+        var result = await new InventoryService(db, TimeProvider.System).ServeAsync(productId: 1, quantity: 2, storeId: null);
 
         Assert.Equal(ServeStatus.InsufficientStock, result.Status);
         Assert.Equal(2, result.Shortages!.Count);
@@ -61,7 +61,7 @@ public class InventoryServiceTests(DatabaseFixture fx)
     public async Task 商品不存在_回傳ProductNotFound()
     {
         await using var db = fx.CreateContext();
-        var result = await new InventoryService(db).ServeAsync(productId: 999, quantity: 1, storeId: null);
+        var result = await new InventoryService(db, TimeProvider.System).ServeAsync(productId: 999, quantity: 1, storeId: null);
 
         Assert.Equal(ServeStatus.ProductNotFound, result.Status);
     }
@@ -104,7 +104,7 @@ public class InventoryServiceTests(DatabaseFixture fx)
     private async Task<ServeResult> ServeWithNewContextAsync(int quantity)
     {
         await using var db = fx.CreateContext();
-        return await new InventoryService(db).ServeAsync(productId: 1, quantity, storeId: null);
+        return await new InventoryService(db, TimeProvider.System).ServeAsync(productId: 1, quantity, storeId: null);
     }
 
     /// <summary>重設三種食材的庫存，並清空異動紀錄與種子商品的出餐紀錄，讓每個測試從相同狀態開始</summary>
