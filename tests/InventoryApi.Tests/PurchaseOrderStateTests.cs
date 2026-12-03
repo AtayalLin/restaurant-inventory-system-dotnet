@@ -1,3 +1,4 @@
+using InventoryApi.Auth;
 using InventoryApi.Models;
 using static InventoryApi.Models.PurchaseOrderStatus;
 
@@ -23,10 +24,11 @@ public class PurchaseOrderStateTests
     {
         var order = OrderIn(Pending);
 
-        var error = order.Approve(BossId, Now);
+        var error = order.Approve(BossId, Roles.Owner, Now);
 
         Assert.Null(error);
         Assert.Equal((Approved, BossId, Now), (order.Status, order.ApprovedByUserId, order.ApprovedAt));
+        Assert.Equal(Roles.Owner, order.ApprovedByRole);   // 記下核准者當時的角色（拆單標記用，PR 2-5b）
     }
 
     [Theory]
@@ -39,7 +41,7 @@ public class PurchaseOrderStateTests
     {
         var order = OrderIn(status);
 
-        var error = order.Approve(BossId, Now);
+        var error = order.Approve(BossId, Roles.Owner, Now);
 
         Assert.NotNull(error);
         Assert.Equal(status, order.Status);
@@ -95,7 +97,7 @@ public class PurchaseOrderStateTests
     public void 修改已核准的單_退回待核准並清除核准紀錄()
     {
         var order = OrderIn(Pending);
-        order.Approve(BossId, Now.AddMinutes(-30));
+        order.Approve(BossId, Roles.Owner, Now.AddMinutes(-30));
 
         var error = order.BeginRevision(ManagerId, Now);
 
@@ -104,6 +106,7 @@ public class PurchaseOrderStateTests
         Assert.Equal(Pending, order.Status);
         Assert.Null(order.ApprovedByUserId);
         Assert.Null(order.ApprovedAt);
+        Assert.Null(order.ApprovedByRole);
     }
 
     [Theory]

@@ -441,3 +441,22 @@ Authorization: Bearer {{token}}
 ### 47. 期間不合理：結束日期早於開始日期（應回 400）
 GET {{host}}/api/reports/daily-summary?from=2026-12-07&to=2026-12-01
 Authorization: Bearer {{token}}
+
+### ==================== 連鎖總部報表（PR 2-5b） ====================
+# 都有金額：老闆與店長可以看（店長只看自己門市），員工不能看；老闆可以加 &storeId=1 指定門市
+
+### 48. 門市比較：每家店一列（份數、營業額、食材成本率、進貨金額、庫存價值、拒收次數）
+GET {{host}}/api/reports/store-comparison?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{bossToken}}
+
+### 49. 庫存價值：每項食材的庫存 × 目前單價，依價值排序，附合計（不需要期間）
+GET {{host}}/api/reports/inventory-valuation
+Authorization: Bearer {{bossToken}}
+
+### 50. 收貨稽核：拒收明細與拒收金額、下單與收貨為同一人的收貨單（各最多 500 筆）
+GET {{host}}/api/reports/receipt-audit?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{bossToken}}
+
+### 51. 拆單標記：同一門市同一食材，7 天內多張店長自行核准的單，合計超過單張上限（只標記、不阻擋）
+GET {{host}}/api/reports/split-order-flags?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{bossToken}}

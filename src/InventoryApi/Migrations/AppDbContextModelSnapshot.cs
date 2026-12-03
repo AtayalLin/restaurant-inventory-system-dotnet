@@ -372,12 +372,20 @@ namespace InventoryApi.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<decimal?>("ApprovalMaxOrderAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
                     b.Property<string>("ApprovalReason")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
                     b.Property<DateTime?>("ApprovedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("ApprovedByRole")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
 
                     b.Property<int?>("ApprovedByUserId")
                         .HasColumnType("int");
@@ -460,6 +468,8 @@ namespace InventoryApi.Migrations
                     b.ToTable("PurchaseOrders", t =>
                         {
                             t.HasCheckConstraint("CK_PurchaseOrders_ApprovalLevel", "[ApprovalLevel] IN ('Manager', 'Owner')");
+
+                            t.HasCheckConstraint("CK_PurchaseOrders_ApprovedByRole", "[ApprovedByRole] IS NULL OR [ApprovedByRole] IN ('Owner', 'Manager')");
 
                             t.HasCheckConstraint("CK_PurchaseOrders_Status", "[Status] IN ('Pending', 'Approved', 'PartiallyReceived', 'Received', 'Closed', 'Cancelled')");
 

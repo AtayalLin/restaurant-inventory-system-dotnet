@@ -212,6 +212,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             order.HasOne(o => o.ClosedBy).WithMany().HasForeignKey(o => o.ClosedByUserId).OnDelete(DeleteBehavior.Restrict);
             order.ToTable(t => t.HasCheckConstraint("CK_PurchaseOrders_Tolerance", "[OverReceiptTolerancePercent] BETWEEN 0 AND 100"));
+            // 核准者當時的角色（PR 2-5b）：只能是老闆或店長，未核准時為 null
+            order.ToTable(t => t.HasCheckConstraint("CK_PurchaseOrders_ApprovedByRole",
+                $"[ApprovedByRole] IS NULL OR [ApprovedByRole] IN ('{Roles.Owner}', '{Roles.Manager}')"));
         });
 
         modelBuilder.Entity<GoodsReceipt>(receipt =>

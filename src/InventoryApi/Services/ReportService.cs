@@ -6,7 +6,8 @@ using Microsoft.EntityFrameworkCore;
 namespace InventoryApi.Services;
 
 /// <summary>
-/// 營運報表（PR 2-5，設計文件 3.8）：每日營運快報、商品銷售排行、食材消耗、低庫存清單。
+/// 營運報表（設計文件 3.8）：每日營運快報、商品銷售排行、食材消耗、低庫存清單（PR 2-5）；
+/// 門市比較、庫存價值、收貨稽核、拆單標記（PR 2-5b，連鎖總部用）。
 /// </summary>
 /// <remarks>
 /// 共同規則：
@@ -167,6 +168,195 @@ public class ReportService(AppDbContext db, StockLevelService stockLevels)
             .ToList();
     }
 
+    // ==================== 連鎖總部報表（PR 2-5b） ====================
+
+    /// <summary>
+    /// 門市比較：每家店一列，同一套指標並排比較（業界做法：Restaurant365 的 Location Comparison）。
+    /// 成本率要搭配營業額規模一起看（營業額高的店，同樣的成本率代表的金額不同），所以營業額一起列出
+    /// </summary>
+    public async Task<List<StoreComparisonRow>> StoreComparisonAsync(int? storeId, DateOnly from, DateOnly to)
+    {
+        var (start, end) = TaipeiCalendar.DayRangeUtc(from, to);
+        var stores = await db.Stores.AsNoTracking().Where(s => storeId == null || s.Id == storeId)
+            .Select(s => new { s.Id, s.Name }).ToListAsync();
+
+        // 每一項指標各自在資料庫依門市加總，只傳回每家店一列
+        var serves = await Serves(storeId, start, end)
+            .GroupBy(r => r.StoreId)
+            .Select(g => new { StoreId = g.Key, Servings = g.Sum(r => r.Quantity), Sales = g.Sum(r => r.Quantity * r.UnitPrice), Cost = g.Sum(r => r.Quantity * r.UnitCost) })
+            .ToDictionaryAsync(x => x.StoreId);
+        var purchases = await PurchaseLines(storeId, start, end)
+            .GroupBy(p => p.StoreId)
+            .Select(g => new { StoreId = g.Key, Amount = g.Sum(p => p.Amount) })
+            .ToDictionaryAsync(x => x.StoreId, x => x.Amount);
+        var inventory = await db.Ingredients.Where(i => storeId == null || i.StoreId == storeId)
+            .GroupBy(i => i.StoreId)
+            .Select(g => new
+            {
+                StoreId = g.Key,
+                Value = g.Sum(i => i.Stock * i.UnitCost),
+                Unpriced = g.Count(i => i.UnitCost == 0 && i.Stock > 0),
+            })
+            .ToDictionaryAsync(x => x.StoreId);
+        var rejections = await (from receipt in db.GoodsReceipts
+                                where (storeId == null || receipt.StoreId == storeId) && receipt.ReceivedAt >= start && receipt.ReceivedAt < end
+                                from line in receipt.Lines
+                                where line.RejectedQty > 0
+                                group line by receipt.StoreId into g
+                                select new { StoreId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.StoreId, x => x.Count);
+
+        return stores
+            .Select(s =>
+            {
+                var serve = serves.GetValueOrDefault(s.Id);
+                decimal sales = serve?.Sales ?? 0, cost = serve?.Cost ?? 0;
+                return new StoreComparisonRow(s.Id, s.Name, serve?.Servings ?? 0, RoundMoney(sales), RoundMoney(cost), Percent(cost, sales),
+                    RoundMoney(purchases.GetValueOrDefault(s.Id)), RoundMoney(inventory.GetValueOrDefault(s.Id)?.Value ?? 0),
+                    inventory.GetValueOrDefault(s.Id)?.Unpriced ?? 0, rejections.GetValueOrDefault(s.Id));
+            })
+            .OrderByDescending(r => r.Sales).ThenBy(r => r.StoreId)
+            .ToList();
+    }
+
+    /// <summary>
+    /// 庫存價值：每項食材的庫存 × 目前的單價，依價值由高到低，附合計。
+    /// 只能算「現在」的價值：過去某一天的庫存沒有保留（要從異動紀錄回推，列為後續）
+    /// </summary>
+    public async Task<InventoryValuationResponse> InventoryValuationAsync(int? storeId)
+    {
+        var rows = await db.Ingredients.AsNoTracking()
+            .Where(i => storeId == null || i.StoreId == storeId)
+            .Select(i => new { i.Id, i.StoreId, i.Name, i.Unit, i.Stock, i.UnitCost, Value = i.Stock * i.UnitCost })
+            .ToListAsync();
+
+        var items = rows
+            .OrderByDescending(r => r.Value).ThenBy(r => r.Name, StringComparer.Ordinal).ThenBy(r => r.Id)
+            .Select(r => new InventoryValueItem(r.Id, r.StoreId, r.Name, r.Unit, r.Stock, r.UnitCost, RoundMoney(r.Value)))
+            .ToList();
+        // 合計用精確值加總；另外告訴老闆有幾項有庫存、但總部還沒設定單價（價值算成 0，合計沒有包含它們）
+        return new InventoryValuationResponse(items, RoundMoney(rows.Sum(r => r.Value)),
+            rows.Count(r => r.UnitCost == 0 && r.Stock > 0));
+    }
+
+    /// <summary>
+    /// 收貨稽核：拒收明細（原因與拒收金額，向供應商要求折讓的依據）與「下單與收貨為同一人」的收貨單
+    /// （設計文件第 2 節的內部控制原則：允許但標記，事後由這張報表檢視）
+    /// </summary>
+    public async Task<ReceiptAuditResponse> ReceiptAuditAsync(int? storeId, DateOnly from, DateOnly to)
+    {
+        var (start, end) = TaipeiCalendar.DayRangeUtc(from, to);
+        var receipts = db.GoodsReceipts.AsNoTracking()
+            .Where(r => (storeId == null || r.StoreId == storeId) && r.ReceivedAt >= start && r.ReceivedAt < end);
+
+        var total = await receipts.CountAsync();
+        var withRejection = await receipts.CountAsync(r => r.Lines.Any(l => l.RejectedQty > 0));
+
+        // 多取一筆，判斷是否超過上限（超過時只回傳前 MaxRows 筆，並標記 Truncated）
+        var rejections = await (from receipt in receipts
+                                from line in receipt.Lines
+                                where line.RejectedQty > 0
+                                join orderLine in db.PurchaseOrderLines
+                                    on new { receipt.PurchaseOrderId, line.IngredientId } equals new { orderLine.PurchaseOrderId, orderLine.IngredientId }
+                                orderby receipt.ReceivedAt descending, receipt.Id descending, line.IngredientId
+                                select new ReceiptRejectionRow(receipt.Id, receipt.PurchaseOrderId, receipt.StoreId, receipt.ReceivedAt,
+                                    receipt.ReceivedBy!.Username, line.IngredientId, line.Ingredient!.Name, line.Ingredient.Unit,
+                                    line.RejectedQty, line.RejectReason ?? "", line.RejectedQty * orderLine.UnitCost))
+            .Take(ReceiptAuditResponse.MaxRows + 1)
+            .ToListAsync();
+        var byOrderer = await receipts.Where(r => r.ReceivedByOrderer)
+            .OrderByDescending(r => r.ReceivedAt).ThenByDescending(r => r.Id)
+            .Select(r => new OrdererReceiptRow(r.Id, r.PurchaseOrderId, r.StoreId, r.ReceivedAt, r.ReceivedBy!.Username))
+            .Take(ReceiptAuditResponse.MaxRows + 1)
+            .ToListAsync();
+
+        // 兩份清單各自標記是否被截斷：前端才知道是哪一份沒列完
+        return new ReceiptAuditResponse(total, withRejection,
+            rejections.Take(ReceiptAuditResponse.MaxRows).Select(r => r with { RejectedAmount = RoundMoney(r.RejectedAmount) }).ToList(),
+            rejections.Count > ReceiptAuditResponse.MaxRows,
+            byOrderer.Take(ReceiptAuditResponse.MaxRows).ToList(),
+            byOrderer.Count > ReceiptAuditResponse.MaxRows);
+    }
+
+    /// <summary>
+    /// 拆單標記（設計文件 3.2 的「事後」那一道，參考 Coupa 監控拆單的做法）：
+    /// 同一門市、同一食材，7 天內有兩張以上「店長自行核准」的單，合計金額超過單張上限 → 標記給老闆檢視，不阻擋。
+    /// </summary>
+    /// <remarks>
+    /// - 只看「店長層級、由店長核准」的單：老闆核准的單已經經過老闆把關。核准者的角色用核准「當時」記下的值，
+    ///   店長之後升職、老闆之後降職，都不會改變過去的判斷
+    /// - 上限用每張單「送出時」固定在單上的單張上限（規則之後被修改不影響）；一組單的上限不同時取最高的，
+    ///   用最寬鬆的標準判斷，被標記的就一定值得老闆看
+    /// - **每一張單都是一個 7 天視窗的起點**（從它的送出時間起算，不含第 7 天整的同一時刻）：視窗裡有兩張以上、
+    ///   合計超過上限就標記；完全包含在前一個已標記視窗裡的不重複列出。同一張單可能出現在相鄰的兩組（兩組都超過上限）
+    /// - **分組結果不受查詢期間影響**：每個視窗只由它自己 7 天內的單決定，所以前後各多查 7 天，
+    ///   列出和查詢期間有交集的視窗。照月查時，11/28 與 12/2 的拆單在 11 月與 12 月都看得到，而且是同一組
+    ///   （第一版用「標記後跳過」的貪婪分組，查詢起點不同，分組就不同，Code Review 第 2 輪發現）
+    /// - 只算這項食材的金額（不是整張單）；**短收結案的單只算實收**（最多算到叫貨量），與每週累計相同的口徑：
+    ///   沒送來的部分不是實際採購
+    /// - 「整張單拆成幾張」（每張含多種食材）由事前的**每週累計上限**擋下（它加總的是整張單）；
+    ///   這裡是事後的第二道，專門找「同一項食材的大量叫貨被拆開」，兩者互補
+    /// </remarks>
+    public async Task<SplitOrderFlagsResponse> SplitOrderFlagsAsync(int? storeId, DateOnly from, DateOnly to)
+    {
+        var (start, end) = TaipeiCalendar.DayRangeUtc(from, to);
+        var (searchStart, searchEnd) = (start.AddDays(-7), end.AddDays(7));
+        var lines = await (from order in db.PurchaseOrders.AsNoTracking()
+                           where (storeId == null || order.StoreId == storeId)
+                                 && order.SubmittedAt >= searchStart && order.SubmittedAt < searchEnd
+                                 && order.ApprovalLevel == ApprovalLevel.Manager
+                                 && order.ApprovedByRole == Auth.Roles.Manager
+                                 && order.ApprovalMaxOrderAmount != null
+                                 && order.Status != PurchaseOrderStatus.Pending && order.Status != PurchaseOrderStatus.Cancelled
+                           from line in order.Lines
+                           select new
+                           {
+                               order.StoreId, line.IngredientId, line.Ingredient!.Name, line.Ingredient.Unit,
+                               OrderId = order.Id, order.SubmittedAt, ApprovedBy = order.ApprovedBy!.Username,
+                               // 數量與金額用同一個口徑：短收結案的單只算實收（最多算到叫貨量）
+                               Quantity = order.Status == PurchaseOrderStatus.Closed && line.ReceivedQty < line.OrderedQty
+                                   ? line.ReceivedQty : line.OrderedQty,
+                               line.UnitCost,
+                               Cap = order.ApprovalMaxOrderAmount!.Value,
+                           })
+            .ToListAsync();
+
+        var flags = new List<SplitOrderFlag>();
+        foreach (var group in lines.GroupBy(l => (l.StoreId, l.IngredientId)))
+        {
+            var sorted = group.OrderBy(l => l.SubmittedAt).ThenBy(l => l.OrderId).ToList();
+            var lastFlaggedEnd = -1;   // 上一個已標記視窗的最後一張單（用來排除「完全包含在裡面」的視窗）
+            for (var i = 0; i < sorted.Count; i++)
+            {
+                // 以第 i 張單為起點，找出 7 天內的所有單
+                var last = i;
+                while (last + 1 < sorted.Count && sorted[last + 1].SubmittedAt < sorted[i].SubmittedAt.AddDays(7))
+                    last++;
+
+                var window = sorted.GetRange(i, last - i + 1);
+                var total = window.Sum(l => l.Quantity * l.UnitCost);
+                var cap = window.Max(l => l.Cap);
+                // last <= lastFlaggedEnd：這個視窗的單全都在上一個已標記的視窗裡，不重複列出
+                if (window.Count < 2 || total <= cap || last <= lastFlaggedEnd)
+                    continue;
+                lastFlaggedEnd = last;
+
+                // 和查詢期間有交集才列出（前後多查的 7 天只是為了把跨期間的視窗湊完整）
+                if (window.Any(l => l.SubmittedAt >= start && l.SubmittedAt < end))
+                {
+                    var first = window[0];
+                    flags.Add(new SplitOrderFlag(first.StoreId, first.IngredientId, first.Name, first.Unit,
+                        first.SubmittedAt, window[^1].SubmittedAt, RoundMoney(total), cap,
+                        window.Select(l => new SplitFlagOrder(l.OrderId, l.SubmittedAt, l.ApprovedBy, l.Quantity, RoundMoney(l.Quantity * l.UnitCost))).ToList()));
+                }
+            }
+        }
+
+        var ordered = flags.OrderBy(f => f.StoreId).ThenBy(f => f.FirstSubmittedAt).ThenBy(f => f.IngredientId).ToList();
+        return new SplitOrderFlagsResponse(ordered.Take(SplitOrderFlagsResponse.MaxGroups).ToList(),
+            ordered.Count > SplitOrderFlagsResponse.MaxGroups);
+    }
+
     // ---------- 內部方法 ----------
 
     // 台灣時間＝UTC＋8（與 TaipeiCalendar 相同）；寫成常數讓 EF Core 轉成 SQL 的 DATEADD(hour, 8, ...)
@@ -183,11 +373,12 @@ public class ReportService(AppDbContext db, StockLevelService stockLevels)
         from line in receipt.Lines
         join orderLine in db.PurchaseOrderLines
             on new { receipt.PurchaseOrderId, line.IngredientId } equals new { orderLine.PurchaseOrderId, orderLine.IngredientId }
-        select new PurchaseLine { ReceivedAt = receipt.ReceivedAt, Amount = line.AcceptedQty * orderLine.UnitCost };
+        select new PurchaseLine { StoreId = receipt.StoreId, ReceivedAt = receipt.ReceivedAt, Amount = line.AcceptedQty * orderLine.UnitCost };
 
     // 用屬性初始化（而不是建構子）：EF Core 才能在這個投影之後繼續轉成 SQL（分組、加總）
     private sealed class PurchaseLine
     {
+        public int StoreId { get; init; }
         public DateTime ReceivedAt { get; init; }
         public decimal Amount { get; init; }
     }

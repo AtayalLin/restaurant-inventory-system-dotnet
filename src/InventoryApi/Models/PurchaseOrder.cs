@@ -41,6 +41,11 @@ public class PurchaseOrder
     public AppUser? ApprovedBy { get; set; }
     public DateTime? ApprovedAt { get; set; }
 
+    // 核准者「當時」的角色（PR 2-5b）：Owner 或 Manager。拆單標記要找「店長自行核准」的單；
+    // 如果讀使用者目前的角色，店長升職或老闆降職後，過去的單就會被算錯
+    [MaxLength(20)]
+    public string? ApprovedByRole { get; set; }
+
     public int? CancelledByUserId { get; set; }
     public AppUser? CancelledBy { get; set; }
     public DateTime? CancelledAt { get; set; }
@@ -78,6 +83,11 @@ public class PurchaseOrder
     [Microsoft.EntityFrameworkCore.Precision(5, 2)]
     public decimal OverReceiptTolerancePercent { get; set; }
 
+    // 送出時套用規則的單張上限（PR 2-5b）：與容差相同，送出時固定到單上。
+    // 拆單標記用這個值判斷；規則之後被修改（直接覆寫同一筆），過去的判斷依據不會跟著變。沒有規則時為 null
+    [Microsoft.EntityFrameworkCore.Precision(12, 2)]
+    public decimal? ApprovalMaxOrderAmount { get; set; }
+
     public List<PurchaseOrderLine> Lines { get; set; } = [];
 
     // 樂觀鎖：修改與核准都必須帶上讀取時的版本號。
@@ -87,14 +97,21 @@ public class PurchaseOrder
 
     // ---------- 狀態轉換：成功回傳 null，不允許時回傳原因（狀態不變） ----------
 
-    /// <summary>核准：只有待核准的單可以核准</summary>
-    public string? Approve(int userId, DateTime now)
+    /// <summary>能不能核准（不改變任何資料）：只有待核准的單可以核准；不行時回傳原因</summary>
+    public string? CheckCanApprove() =>
+        Status == PurchaseOrderStatus.Pending
+            ? null
+            : $"這張叫貨單目前為「{StatusText(Status)}」，只有待核准的叫貨單可以核准";
+
+    /// <summary>核准：只有待核准的單可以核准；一併記下核准者當時的角色</summary>
+    public string? Approve(int userId, string approverRole, DateTime now)
     {
-        if (Status != PurchaseOrderStatus.Pending)
-            return $"這張叫貨單目前為「{StatusText(Status)}」，只有待核准的叫貨單可以核准";
+        if (CheckCanApprove() is { } error)
+            return error;
 
         Status = PurchaseOrderStatus.Approved;
         ApprovedByUserId = userId;
+        ApprovedByRole = approverRole;
         ApprovedAt = now;
         return null;
     }
@@ -126,6 +143,7 @@ public class PurchaseOrder
         {
             Status = PurchaseOrderStatus.Pending;
             ApprovedByUserId = null;
+            ApprovedByRole = null;
             ApprovedAt = null;
         }
         UpdatedByUserId = userId;

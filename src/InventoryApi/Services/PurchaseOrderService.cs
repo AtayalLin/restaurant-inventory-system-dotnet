@@ -123,7 +123,8 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
         if (order is null)
             return ServiceResult<PurchaseOrder>.Fail(ResultStatus.NotFound);
 
-        if (order.Approve(userId, Now) is { } stateError)
+        // 所有檢查都在核准之前完成，檢查不過時，單據在記憶體裡也維持原狀（不會留下「已核准」的半成品）
+        if (order.CheckCanApprove() is { } stateError)
             return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Conflict, stateError);
         if (!order.RowVersion.SequenceEqual(rowVersion))
             return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Conflict,
@@ -139,6 +140,7 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
             return ServiceResult<PurchaseOrder>.Fail(ResultStatus.Conflict,
                 "以下品項低於總部規定的最低訂購量，請店長修改後再核准：" + string.Join("；", belowMinimum));
 
+        order.Approve(userId, byOwner ? Auth.Roles.Owner : Auth.Roles.Manager, Now);   // 上面已確認狀態是待核准
         db.Entry(order).Property(o => o.RowVersion).OriginalValue = rowVersion;
         if (await TrySaveAsync() is { } failure)
             return failure;
@@ -255,13 +257,16 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
         // 超收容差在送出時固定到單上（PR 2-4；業界做法：Oracle 在建立叫貨單時帶入容差），老闆建的單也一樣。
         // 沒有規則時為 0：不允許超收
         order.OverReceiptTolerancePercent = policy?.OverReceiptTolerancePercent ?? 0;
+        // 單張上限也固定到單上（PR 2-5b）：拆單標記用送出當時的上限判斷，規則之後被修改也不受影響。
+        // 老闆的單不套用規則（與 AppliedPolicyId 相同），所以是 null
+        order.ApprovalMaxOrderAmount = byOwner ? null : policy?.MaxOrderAmount;
 
         if (byOwner)
         {
             order.ApprovalLevel = ApprovalLevel.Owner;
             order.AppliedPolicyId = null;
             order.ApprovalReason = "老闆建立或修改，直接核准";
-            order.Approve(userId, Now);   // 新單或 BeginRevision 之後，狀態一定是待核准
+            order.Approve(userId, Auth.Roles.Owner, Now);   // 新單或 BeginRevision 之後，狀態一定是待核准
             return;
         }
 
