@@ -7,7 +7,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
-![xUnit](https://img.shields.io/badge/tests-248%20passed%20(xUnit%20%2B%20Playwright)-success)
+![xUnit](https://img.shields.io/badge/tests-261%20passed%20(xUnit%20%2B%20Playwright)-success)
 
 ## 功能
 
@@ -46,6 +46,10 @@
 | `GET /api/reports/product-sales?from=&to=` | 商品銷售排行：成本率、毛利、營業額占比 | 同上 | 自己門市 | ❌ 403 |
 | `GET /api/reports/consumption?from=&to=` | 食材消耗：理論用量、進貨量、調整量、理論成本 | 同上 | 自己門市 | ❌ 403 |
 | `GET /api/reports/low-stock` | 低庫存清單與建議叫貨量（只有數量） | 同上 | 自己門市 | 自己門市 |
+| `GET /api/reports/store-comparison?from=&to=` | **門市比較**：各店的營業額、成本率、進貨、庫存價值並排 | 同上 | 自己門市 | ❌ 403 |
+| `GET /api/reports/inventory-valuation` | 庫存價值（庫存 × 目前單價，附合計） | 同上 | 自己門市 | ❌ 403 |
+| `GET /api/reports/receipt-audit?from=&to=` | 收貨稽核：拒收明細與金額、下單與收貨為同一人 | 同上 | 自己門市 | ❌ 403 |
+| `GET /api/reports/split-order-flags?from=&to=` | **拆單標記**：同一食材 7 天內多張店長自核的單合計超過上限 | 同上 | 自己門市 | ❌ 403 |
 
 除了登入以外，所有 API 都需要在標頭帶上 `Authorization: Bearer {token}`。
 
@@ -178,6 +182,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 - **存下「當時」的值**：出餐存下當時的售價與每份成本，庫存異動存下當時的單價。之後改價或漲價，過去的報表不變；兩份報表的成本合計對得起來（有測試驗證）
 - **帳要對得起來**：手動調整庫存（例如盤點短少）與期初庫存也留下紀錄，「進貨 − 用量 ＋ 調整 ＝ 庫存變化」
 - **台灣時間切日在資料庫完成**：查詢條件用 UTC 範圍（讓索引用得到），分組時才換成台灣日期，只傳回每天一列
+- **連鎖總部報表**（PR 2-5b）：門市比較、庫存價值、收貨稽核、拆單標記。拆單標記用**送出時記下的單張上限**與**核准時記下的核准者角色**判斷，老闆之後調整規則、店長之後升職，過去的拆單照樣標記得出來；分組不受查詢期間影響，跨月的拆單在兩個月看到的是同一組
 
 ### 13. Code Review 核心檢查清單
 
@@ -195,8 +200,9 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 2-3b | 庫存標準量：最大庫存量、庫存活動（一次調整多項食材）、建議叫貨量、修改紀錄（[PR 說明](docs/pull-requests/2-3b-stock-levels.md)） | ✅ 完成 |
 | 2-4 | 收貨入庫：分次收貨、拒收與原因、短收結案、超收容差（[PR 說明](docs/pull-requests/2-4-goods-receipts.md)） | ✅ 完成 |
 | 2-5 | 營運報表：每日快報、商品排行、食材消耗、低庫存；成本快照（[PR 說明](docs/pull-requests/2-5-reports.md)） | ✅ 完成 |
-| 2-5b | 連鎖總部報表：門市比較、庫存價值、進貨與收貨稽核、拆單標記 | 下一步 |
-| 2-6～2-7 | Dapper 對照、索引優化 | 規劃中 |
+| 2-5b | 連鎖總部報表：門市比較、庫存價值、收貨稽核、拆單標記（[PR 說明](docs/pull-requests/2-5b-chain-reports.md)） | ✅ 完成 |
+| 2-6 | 每日營運快報的 Dapper 版本與結果一致性測試 | 下一步 |
+| 2-7 | 報表索引，比較加索引前後的執行計畫 | 規劃中 |
 
 **設計原則**：同一套系統要讓大型連鎖與中小型餐廳都能使用、可依需求調整，每條業務規則都先參考業界做法（見設計文件「設計原則」一節）。
 
@@ -219,10 +225,10 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ## 測試
 
-248 個測試：
+261 個測試：
 
-- **240 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間換算的 67 個單元測試不需要資料庫
-- **8 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程
+- **252 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間換算的 67 個單元測試不需要資料庫
+- **9 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程
 
 **出餐扣庫存**（5 個，直接呼叫 Service）：
 
@@ -304,7 +310,9 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 帳 | 期初庫存與手動調整都有紀錄，進貨 − 用量 ＋ 調整 ＝ 庫存變化；有出餐或進貨紀錄的食材不能刪除 |
 | 權限 | 員工只能看低庫存清單；店長只看自己門市；老闆可指定門市或看全部 |
 
-**端對端測試**（8 個，Playwright）：**店長出餐後看商品銷售排行與成本率、員工只看得到低庫存清單**；單店小餐廳老闆直接叫貨；連鎖門市店長在規則內自行核准、超過上限轉給老闆；**店長設定尾牙備貨、看建議叫貨量、叫太多只提醒、老闆查得到紀錄**；**員工分批收貨並拒收爛掉的部分、店長結案**；商品出餐與下架；員工看不到金額；未登入回 401。
+**連鎖總部報表**（12 個 HTTP 整合測試）：門市比較、庫存價值（含未設定單價的提示）、收貨稽核；拆單標記驗證 5 種「不該標記」的情況、**送出時的上限**、**核准時的角色**、**跨月**與**分組不受查詢期間影響**、短收結案的口徑。三個突變測試（拿掉角色條件、改 7 天邊界、拿掉前後多查）都會讓測試失敗。
+
+**端對端測試**（9 個，Playwright）：**老闆比較各門市與查看庫存價值、店長只看到自己門市**；**店長出餐後看商品銷售排行與成本率、員工只看得到低庫存清單**；單店小餐廳老闆直接叫貨；連鎖門市店長在規則內自行核准、超過上限轉給老闆；**店長設定尾牙備貨、看建議叫貨量、叫太多只提醒、老闆查得到紀錄**；**員工分批收貨並拒收爛掉的部分、店長結案**；商品出餐與下架；員工看不到金額；未登入回 401。
 
 **競態條件**（20 個，以 `SaveChangesInterceptor` 讓競態必定發生）：出餐時商品被刪除、同時建立同名商品、刪除時剛好有人出餐、核准時叫貨單剛好被取消、修改叫貨單時剛好被核准等，皆回傳正確的 404／409／400，**不會出現 500**。
 
@@ -312,7 +320,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ```bash
 docker compose up -d   # 整合測試與 E2E 都需要 SQL Server
-dotnet test            # 一次執行全部 248 個測試
+dotnet test            # 一次執行全部 261 個測試
 ```
 
 ## 本機執行
@@ -382,11 +390,12 @@ tests/InventoryApi.Tests/
 ├─ StockLevelSnapshotTests.cs  建議叫貨量計算的單元測試（不需要資料庫）
 ├─ GoodsReceiptTests.cs        收貨入庫、拒收、短收結案的整合測試（含同時收貨的併發測試）
 ├─ ReportTests.cs              營運報表的整合測試（切日、快照、帳對得起來、權限）
+├─ ChainReportTests.cs         連鎖總部報表的整合測試（門市比較、庫存價值、收貨稽核、拆單標記）
 ├─ TaipeiCalendarTests.cs      台灣時間換算的單元測試
 └─ TestStores.cs、WeekBoundary.cs 建立獨立測試門市；避開週界的輔助工具
 tests/InventoryApi.E2E/
 ├─ ApiServerFixture.cs         把 API 當成獨立程式啟動（真實埠號、InventoryDb_E2E 資料庫）
-└─ BusinessFlowTests.cs        Playwright 端對端測試：8 個業務情境
+└─ BusinessFlowTests.cs        Playwright 端對端測試：9 個業務情境
 docs/
 ├─ phase2-purchasing-design.md 階段 2 設計文件
 ├─ review-checklist.md         Code Review 核心檢查清單（附名詞解釋）
