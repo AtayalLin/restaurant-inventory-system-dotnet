@@ -211,6 +211,35 @@ public class BusinessFlowTests(ApiServerFixture server)
     }
 
     [Fact]
+    public async Task 連鎖總部報表_老闆比較各門市並查看庫存價值_店長只看得到自己門市()
+    {
+        await using var boss = await server.LoginAsAsync("boss");
+        await using var manager = await server.LoginAsAsync("manager2");   // 左營店
+        var today = InventoryApi.Services.TaipeiCalendar.ToTaipeiDate(DateTime.UtcNow);
+        var period = $"from={today.AddDays(-30):yyyy-MM-dd}&to={today:yyyy-MM-dd}";
+
+        // 1. 老闆的門市比較：每家店一列（種子資料有總店與左營店）
+        var comparison = await (await boss.GetAsync($"/api/reports/store-comparison?{period}")).JsonBodyAsync();
+        var storeIds = comparison.EnumerateArray().Select(r => r.GetProperty("storeId").GetInt32()).ToList();
+        Assert.Contains(HeadStore, storeIds);
+        Assert.Contains(BranchStore, storeIds);
+
+        // 2. 左營店的庫存價值：雞蛋那一列＝目前庫存 × 單價 6 元。合計用精確值加總後才四捨五入，
+        //    和「各項四捨五入後再相加」最多差 0.005 × 項數（會計的標準做法：合計不累積四捨五入的誤差）
+        var egg = await (await boss.GetAsync($"/api/ingredients/{Egg}")).JsonBodyAsync();
+        var valuation = await (await boss.GetAsync($"/api/reports/inventory-valuation?storeId={BranchStore}")).JsonBodyAsync();
+        var items = valuation.GetProperty("items").EnumerateArray().ToList();
+        var eggRow = items.Single(i => i.GetProperty("ingredientId").GetInt32() == Egg);
+        Assert.Equal(egg.GetProperty("stock").GetDecimal() * 6m, eggRow.GetProperty("value").GetDecimal());
+        var difference = Math.Abs(items.Sum(i => i.GetProperty("value").GetDecimal()) - valuation.GetProperty("totalValue").GetDecimal());
+        Assert.True(difference <= 0.005m * items.Count + 0.005m);
+
+        // 3. 店長看門市比較：只有自己門市一列
+        var managerView = await (await manager.GetAsync($"/api/reports/store-comparison?{period}")).JsonBodyAsync();
+        Assert.Equal([BranchStore], managerView.EnumerateArray().Select(r => r.GetProperty("storeId").GetInt32()));
+    }
+
+    [Fact]
     public async Task 商品與出餐_總部建立商品_店長出餐_有出餐紀錄不能刪除_下架後不能出餐()
     {
         await using var boss = await server.LoginAsAsync("boss");
