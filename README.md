@@ -7,7 +7,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
-![xUnit](https://img.shields.io/badge/tests-263%20passed%20(xUnit%20%2B%20Playwright)-success)
+![xUnit](https://img.shields.io/badge/tests-264%20passed%20(xUnit%20%2B%20Playwright)-success)
 
 ## 功能
 
@@ -197,7 +197,22 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 - 兩個版本只負責「查出每天的加總」，組裝報表的規則（補零、上週比較、四捨五入）共用同一份程式，**一致性測試比較的就是兩種查詢寫法本身**
 - Dapper 送出的 SQL 刻意和 EF Core 一樣：門市條件分成兩份 SQL（不寫成 `@StoreId IS NULL OR ...` 的萬用條件，避免共用不適合的快取執行計畫）、時間參數用 `datetime2`（與欄位型別相同），PR 2-7 比較執行計畫時才公平
 
-### 14. Code Review 核心檢查清單
+### 14. 報表索引：用一年的資料量實測
+
+替報表加上 6 個涵蓋索引，用中型連鎖一整年的資料（20 家門市、出餐紀錄 110 萬筆、庫存異動 336 萬筆）比較加索引前後（[PR 說明](docs/pull-requests/2-7-report-indexes.md)）：
+
+| 查詢 | 讀取的資料頁（加索引前 → 後） |
+|---|---|
+| 每日營運快報（單一門市） | 9,539 → **40** |
+| 食材消耗（單一門市） | 41,333 → **666** |
+| 刪除食材前的檢查 | 40,645 → **4** |
+| 門市比較（全部門市） | 9,539 → **589** |
+
+- 量測的是從 SQL Server 執行計畫快取取出的 **EF Core 實際 SQL**；Dapper 版本的執行計畫與 EF Core 相同
+- 代價也量了：寫入出餐慢約 75%（每筆約多 0.02 ms）、索引多占約 300 MB；老闆偶爾才看的「全部門市食材消耗」因此**刻意不完全涵蓋**
+- 量測腳本在 [`benchmarks/report-indexes`](benchmarks/report-indexes)，可以重跑
+
+### 15. Code Review 核心檢查清單
 
 把 PR 2-1～2-4 的 review 一再發現的問題（例如「只改明細時版本號沒更新」發生了三次），整理成 [核心檢查清單](docs/review-checklist.md)：每一項都有「為什麼重要」的實際例子與「怎麼確認」，附名詞解釋，技術主管與初階工程師都看得懂。每個 PR 依清單逐項檢查並附上證據。
 
@@ -215,7 +230,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 2-5 | 營運報表：每日快報、商品排行、食材消耗、低庫存；成本快照（[PR 說明](docs/pull-requests/2-5-reports.md)） | ✅ 完成 |
 | 2-5b | 連鎖總部報表：門市比較、庫存價值、收貨稽核、拆單標記（[PR 說明](docs/pull-requests/2-5b-chain-reports.md)） | ✅ 完成 |
 | 2-6 | 每日營運快報的 Dapper 版本與結果一致性測試（[PR 說明](docs/pull-requests/2-6-dapper-report.md)） | ✅ 完成 |
-| 2-7 | 報表索引，比較加索引前後的執行計畫 | 下一步 |
+| 2-7 | 報表索引：加索引前後的讀取次數、執行計畫、寫入成本與空間實測（[PR 說明](docs/pull-requests/2-7-report-indexes.md)） | ✅ 完成 |
 
 **設計原則**：同一套系統要讓大型連鎖與中小型餐廳都能使用、可依需求調整，每條業務規則都先參考業界做法（見設計文件「設計原則」一節）。
 
@@ -239,9 +254,9 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ## 測試
 
-263 個測試：
+264 個測試：
 
-- **254 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間換算的 67 個單元測試不需要資料庫
+- **255 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間換算的 67 個單元測試不需要資料庫
 - **9 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程
 
 **出餐扣庫存**（5 個，直接呼叫 Service）：
@@ -315,7 +330,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 權限與稽核 | 員工可以收貨；下單者（建立或修改者）自己收貨時標記；老闆依系統設定；不能收他店的單 |
 | 連動 | 收貨後未到貨數量與建議叫貨量更新；結案後未到的量不算在途；結案的單在本週累計只算實收 |
 
-**營運報表**（14 個 HTTP 整合測試、4 個台灣時間換算的單元測試）：
+**營運報表**（15 個 HTTP 整合測試、4 個台灣時間換算的單元測試）：
 
 | 類別 | 驗證 |
 |---|---|
@@ -323,6 +338,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 快照 | **之後改價或漲價不影響過去的報表**；商品排行與食材消耗的成本合計一致；昂貴食材的成本不會溢位 |
 | 帳 | 期初庫存與手動調整都有紀錄，進貨 − 用量 ＋ 調整 ＝ 庫存變化；有出餐或進貨紀錄的食材不能刪除 |
 | 權限 | 員工只能看低庫存清單；店長只看自己門市；老闆可指定門市或看全部 |
+| 規模 | 一家門市有 2200 項食材時，低庫存清單與食材列表都回傳全部（不會超過 SQL Server 2100 個參數的上限） |
 
 **連鎖總部報表**（12 個 HTTP 整合測試）：門市比較、庫存價值（含未設定單價的提示）、收貨稽核；拆單標記驗證 5 種「不該標記」的情況、**送出時的上限**、**核准時的角色**、**跨月**與**分組不受查詢期間影響**、短收結案的口徑。三個突變測試（拿掉角色條件、改 7 天邊界、拿掉前後多查）都會讓測試失敗。
 
@@ -336,7 +352,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ```bash
 docker compose up -d   # 整合測試與 E2E 都需要 SQL Server
-dotnet test            # 一次執行全部 263 個測試
+dotnet test            # 一次執行全部 264 個測試
 ```
 
 ## 本機執行
@@ -414,6 +430,7 @@ tests/InventoryApi.Tests/
 tests/InventoryApi.E2E/
 ├─ ApiServerFixture.cs         把 API 當成獨立程式啟動（真實埠號、InventoryDb_E2E 資料庫）
 └─ BusinessFlowTests.cs        Playwright 端對端測試：9 個業務情境
+benchmarks/report-indexes/      報表索引的效能量測（灌入一年的資料、量測查詢與寫入，手動執行）
 docs/
 ├─ phase2-purchasing-design.md 階段 2 設計文件
 ├─ review-checklist.md         Code Review 核心檢查清單（附名詞解釋）
