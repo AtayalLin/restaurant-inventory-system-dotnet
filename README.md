@@ -7,7 +7,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
-![xUnit](https://img.shields.io/badge/tests-261%20passed%20(xUnit%20%2B%20Playwright)-success)
+![xUnit](https://img.shields.io/badge/tests-263%20passed%20(xUnit%20%2B%20Playwright)-success)
 
 ## 功能
 
@@ -184,7 +184,20 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 - **台灣時間切日在資料庫完成**：查詢條件用 UTC 範圍（讓索引用得到），分組時才換成台灣日期，只傳回每天一列
 - **連鎖總部報表**（PR 2-5b）：門市比較、庫存價值、收貨稽核、拆單標記。拆單標記用**送出時記下的單張上限**與**核准時記下的核准者角色**判斷，老闆之後調整規則、店長之後升職，過去的拆單照樣標記得出來；分組不受查詢期間影響，跨月的拆單在兩個月看到的是同一組
 
-### 13. Code Review 核心檢查清單
+### 13. 同一支報表，EF Core 與 Dapper 各寫一次
+
+每日營運快報另外用 Dapper（手寫 SQL）實作，與 EF Core 版本對照：
+
+| | EF Core | Dapper |
+|---|---|---|
+| 寫法 | C# 的 LINQ，由 EF Core 轉成 SQL | 直接寫 SQL |
+| 優點 | 型別檢查，欄位改名時編譯器會抓到；和其他功能共用同一套模型 | SQL 完全由自己控制，可以直接拿到 SSMS 執行、看執行計畫 |
+| 適合 | 大部分的 CRUD 與一般查詢 | 複雜的報表、需要精細調整效能的查詢 |
+
+- 兩個版本只負責「查出每天的加總」，組裝報表的規則（補零、上週比較、四捨五入）共用同一份程式，**一致性測試比較的就是兩種查詢寫法本身**
+- Dapper 送出的 SQL 刻意和 EF Core 一樣：門市條件分成兩份 SQL（不寫成 `@StoreId IS NULL OR ...` 的萬用條件，避免共用不適合的快取執行計畫）、時間參數用 `datetime2`（與欄位型別相同），PR 2-7 比較執行計畫時才公平
+
+### 14. Code Review 核心檢查清單
 
 把 PR 2-1～2-4 的 review 一再發現的問題（例如「只改明細時版本號沒更新」發生了三次），整理成 [核心檢查清單](docs/review-checklist.md)：每一項都有「為什麼重要」的實際例子與「怎麼確認」，附名詞解釋，技術主管與初階工程師都看得懂。每個 PR 依清單逐項檢查並附上證據。
 
@@ -201,8 +214,8 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 2-4 | 收貨入庫：分次收貨、拒收與原因、短收結案、超收容差（[PR 說明](docs/pull-requests/2-4-goods-receipts.md)） | ✅ 完成 |
 | 2-5 | 營運報表：每日快報、商品排行、食材消耗、低庫存；成本快照（[PR 說明](docs/pull-requests/2-5-reports.md)） | ✅ 完成 |
 | 2-5b | 連鎖總部報表：門市比較、庫存價值、收貨稽核、拆單標記（[PR 說明](docs/pull-requests/2-5b-chain-reports.md)） | ✅ 完成 |
-| 2-6 | 每日營運快報的 Dapper 版本與結果一致性測試 | 下一步 |
-| 2-7 | 報表索引，比較加索引前後的執行計畫 | 規劃中 |
+| 2-6 | 每日營運快報的 Dapper 版本與結果一致性測試（[PR 說明](docs/pull-requests/2-6-dapper-report.md)） | ✅ 完成 |
+| 2-7 | 報表索引，比較加索引前後的執行計畫 | 下一步 |
 
 **設計原則**：同一套系統要讓大型連鎖與中小型餐廳都能使用、可依需求調整，每條業務規則都先參考業界做法（見設計文件「設計原則」一節）。
 
@@ -220,14 +233,15 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 錯誤格式 | `ProblemDetail` | `ProblemDetails` |
 | 資料庫遷移 | `ddl-auto` | EF Core Migrations |
 | 測試 | JUnit + H2 | xUnit + SQL Server 測試資料庫 |
+| 手寫 SQL 的報表 | JdbcTemplate | Dapper（與 EF Core 版本對照，結果一致性測試） |
 | JWT 驗證 | OAuth2 Resource Server | `AddJwtBearer()` |
 | 角色權限 | `@PreAuthorize("hasRole(...)")` | `[Authorize(Roles = ...)]` |
 
 ## 測試
 
-261 個測試：
+263 個測試：
 
-- **252 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間換算的 67 個單元測試不需要資料庫
+- **254 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間換算的 67 個單元測試不需要資料庫
 - **9 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程
 
 **出餐扣庫存**（5 個，直接呼叫 Service）：
@@ -312,6 +326,8 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 **連鎖總部報表**（12 個 HTTP 整合測試）：門市比較、庫存價值（含未設定單價的提示）、收貨稽核；拆單標記驗證 5 種「不該標記」的情況、**送出時的上限**、**核准時的角色**、**跨月**與**分組不受查詢期間影響**、短收結案的口徑。三個突變測試（拿掉角色條件、改 7 天邊界、拿掉前後多查）都會讓測試失敗。
 
+**EF Core 與 Dapper 的一致性**（2 個）：同一支每日營運快報用 EF Core 與 Dapper（手寫 SQL）各做一次，用固定亂數種子產生的資料（含台灣午夜前後的時間、小數位數很多的金額、部分拒收）比較 7 種期間與門市的組合，**每一個欄位都要相同**；也驗證 Dapper 在已開啟的交易中讀得到同一個交易剛寫入的資料。三個突變測試（時區、拒收、門市條件）都會讓測試失敗。
+
 **端對端測試**（9 個，Playwright）：**老闆比較各門市與查看庫存價值、店長只看到自己門市**；**店長出餐後看商品銷售排行與成本率、員工只看得到低庫存清單**；單店小餐廳老闆直接叫貨；連鎖門市店長在規則內自行核准、超過上限轉給老闆；**店長設定尾牙備貨、看建議叫貨量、叫太多只提醒、老闆查得到紀錄**；**員工分批收貨並拒收爛掉的部分、店長結案**；商品出餐與下架；員工看不到金額；未登入回 401。
 
 **競態條件**（20 個，以 `SaveChangesInterceptor` 讓競態必定發生）：出餐時商品被刪除、同時建立同名商品、刪除時剛好有人出餐、核准時叫貨單剛好被取消、修改叫貨單時剛好被核准等，皆回傳正確的 404／409／400，**不會出現 500**。
@@ -320,7 +336,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ```bash
 docker compose up -d   # 整合測試與 E2E 都需要 SQL Server
-dotnet test            # 一次執行全部 261 個測試
+dotnet test            # 一次執行全部 263 個測試
 ```
 
 ## 本機執行
@@ -364,7 +380,8 @@ src/InventoryApi/
 ├─ Services/      InventoryService（出餐扣庫存）、ProductService（商品與配方）、PurchaseOrderService（叫貨單）、
 │                 ApprovalPolicyService（核准規則管理）、ApprovalPolicyEvaluator（核准層級判斷，純邏輯）、
 │                 StockLevelService（庫存標準量、活動、修改紀錄）、StockLevelSnapshot（建議叫貨量的計算，純邏輯）、
-│                 GoodsReceiptService（收貨入庫）、ReportService（營運報表）、
+│                 GoodsReceiptService（收貨入庫）、ReportService（營運報表）、DapperReportService（每日營運快報的 Dapper 版本）、
+│                 DailySummaryBuilder（快報的組裝，兩個版本共用）、
 │                 TaipeiCalendar（台灣時間的週界）、ServiceResult（共用的業務結果型別）
 ├─ Models/        Store、AppUser、Ingredient、Product、RecipeItem、StockLog、ServeRecord、
 │                 PurchaseOrder（含狀態轉換規則）、PurchaseOrderLine、StoreApprovalPolicy、SystemSetting、
@@ -391,6 +408,7 @@ tests/InventoryApi.Tests/
 ├─ GoodsReceiptTests.cs        收貨入庫、拒收、短收結案的整合測試（含同時收貨的併發測試）
 ├─ ReportTests.cs              營運報表的整合測試（切日、快照、帳對得起來、權限）
 ├─ ChainReportTests.cs         連鎖總部報表的整合測試（門市比較、庫存價值、收貨稽核、拆單標記）
+├─ ReportEngineConsistencyTests.cs EF Core 與 Dapper 版本的結果一致性測試
 ├─ TaipeiCalendarTests.cs      台灣時間換算的單元測試
 └─ TestStores.cs、WeekBoundary.cs 建立獨立測試門市；避開週界的輔助工具
 tests/InventoryApi.E2E/
