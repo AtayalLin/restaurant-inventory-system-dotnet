@@ -53,7 +53,7 @@ public class ReportService(AppDbContext db, StockLevelService stockLevels)
                     Cost = g.Sum(r => r.Quantity * r.UnitCost),
                 })
                 .ToListAsync())
-            .ToDictionary(x => DateOnly.FromDateTime(x.Day), x => (x.Servings, x.Sales, x.Cost));
+            .ToDictionary(x => DateOnly.FromDateTime(x.Day), x => new DailyServeTotals(x.Servings, x.Sales, x.Cost));
 
         // 進貨金額：實收數量 × 叫貨單上的單價（拒收的不算），依收貨的台灣日期
         var (purchaseStart, _) = TaipeiCalendar.DayRangeUtc(from, to);
@@ -63,24 +63,8 @@ public class ReportService(AppDbContext db, StockLevelService stockLevels)
                 .ToListAsync())
             .ToDictionary(x => DateOnly.FromDateTime(x.Day), x => x.Amount);
 
-        var days = new List<DailySummaryDay>();
-        for (var date = from; date <= to; date = date.AddDays(1))
-        {
-            var today = serves.GetValueOrDefault(date);
-            var lastWeek = serves.GetValueOrDefault(date.AddDays(-7));
-            days.Add(new DailySummaryDay(
-                date, today.Servings, RoundMoney(today.Sales), RoundMoney(today.Cost), Percent(today.Cost, today.Sales),
-                RoundMoney(purchases.GetValueOrDefault(date)),
-                RoundMoney(lastWeek.Sales), Percent(today.Sales - lastWeek.Sales, lastWeek.Sales)));
-        }
-
-        // 合計用精確值重新加總，不是把每天四捨五入後的數字相加（避免累積誤差）
-        var inPeriod = serves.Where(kv => kv.Key >= from && kv.Key <= to).Select(kv => kv.Value).ToList();
-        var totalSales = inPeriod.Sum(d => d.Sales);
-        var totalCost = inPeriod.Sum(d => d.Cost);
-        var total = new DailySummaryTotal(inPeriod.Sum(d => d.Servings), RoundMoney(totalSales), RoundMoney(totalCost),
-            Percent(totalCost, totalSales), RoundMoney(purchases.Values.Sum()));
-        return new DailySummaryResponse(days, total);
+        // 組裝報表（補零、上週比較、四捨五入、合計）與 Dapper 版本共用同一份程式：兩個版本的差別只在「怎麼查資料」
+        return DailySummaryBuilder.Build(from, to, serves, purchases);
     }
 
     // ==================== 商品銷售排行 ====================
