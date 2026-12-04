@@ -214,6 +214,38 @@ public class ReportTests(DatabaseFixture db, ApiFactory api)
         Assert.Equal((s.EggId, 100m, 200m, 400m), (egg.IngredientId, egg.Stock, egg.SafetyStock, egg.SuggestedOrderQty));
     }
 
+    [Fact]
+    public async Task 食材超過2100項的門市_低庫存清單與食材列表都能查詢()
+    {
+        // 大型連鎖的情境：SQL Server 一個查詢最多 2100 個參數，而標準量的計算會把所有食材的 Id 傳進查詢（ids.Contains）。
+        // PR 2-7 Code Review 擔心這裡會超過上限；實測 EF Core 10 預設把整份清單包成一個 JSON 參數（OPENJSON），
+        // 刻意改成「每個 Id 一個參數」的模式也照樣成功，所以沒有這個問題。這個測試確認 2200 項食材時整條流程正常
+        var s = await SetUpAsync();
+        await using (var ctx = db.CreateContext())
+            await ctx.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO Ingredients (StoreId, Name, Unit, Stock, SafetyStock, MinOrderQty, EnforceMinOrderQty, UnitCost, MaxStockQty)
+                SELECT {s.StoreId}, CONCAT(N'大量食材-', n), N'g', 0, 1, 0, 0, 0, 0
+                FROM (SELECT TOP 2200 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b) x
+                """);
+
+        try
+        {
+            var lowStock = await GetAsync<List<LowStockDto>>(s.Manager, "/api/reports/low-stock");
+            var ingredients = await GetAsync<List<InventoryApi.Dtos.IngredientResponse>>(s.Manager, "/api/ingredients");
+
+            // 兩支 API 都要回傳全部 2200 項（不是查詢成功但被截斷）
+            Assert.Equal(2200, lowStock.Count(r => r.Name.StartsWith("大量食材-")));   // 庫存 0 低於安全庫存 1
+            Assert.Equal(2200, ingredients.Count(i => i.Name.StartsWith("大量食材-")));
+        }
+        finally
+        {
+            // 測試資料庫由所有測試共用：刪掉這 2200 項，避免拖慢之後「老闆看全部門市」的測試
+            await using var ctx = db.CreateContext();
+            await ctx.Database.ExecuteSqlInterpolatedAsync(
+                $"DELETE FROM Ingredients WHERE StoreId = {s.StoreId} AND Name LIKE N'大量食材-%'");
+        }
+    }
+
     // ==================== 權限與門市範圍 ====================
 
     [Fact]

@@ -74,6 +74,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             record.HasOne<Product>().WithMany().HasForeignKey(r => r.ProductId).OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName(FkServeRecordProduct);
             record.HasOne<Store>().WithMany().HasForeignKey(r => r.StoreId).OnDelete(DeleteBehavior.Restrict);
+
+            // ---------- 報表索引（PR 2-7，加索引前後的執行計畫比較見 docs/pull-requests/2-7-report-indexes.md） ----------
+            // 單一門市的報表（每日快報、商品排行）：依「門市＋時間範圍」直接找到需要的資料（Index Seek），不掃描整張表。
+            // INCLUDE 把報表要用的欄位一起放進索引（涵蓋索引），不必再回到資料表讀取每一筆。
+            // 這個索引以 StoreId 開頭，也取代了原本外鍵用的 StoreId 索引（EF Core 不會再另外建立）
+            record.HasIndex(r => new { r.StoreId, r.CreatedAt })
+                .IncludeProperties(r => new { r.ProductId, r.Quantity, r.UnitPrice, r.UnitCost });
+            // 老闆看全部門市的報表（每日快報、門市比較、商品排行）：只依時間範圍篩選，需要以 CreatedAt 開頭的索引
+            record.HasIndex(r => r.CreatedAt)
+                .IncludeProperties(r => new { r.StoreId, r.ProductId, r.Quantity, r.UnitPrice, r.UnitCost });
         });
 
         // ---------- 叫貨單（PR 2-2） ----------
@@ -225,11 +235,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             receipt.HasOne(r => r.ReceivedBy).WithMany().HasForeignKey(r => r.ReceivedByUserId).OnDelete(DeleteBehavior.Restrict);
             receipt.HasMany(r => r.Lines).WithOne().HasForeignKey(l => l.GoodsReceiptId).OnDelete(DeleteBehavior.Cascade);
             receipt.HasIndex(r => new { r.PurchaseOrderId, r.ReceivedAt });
+            // 報表（每日快報的進貨金額、收貨稽核、門市比較）依「門市＋收貨時間」篩選（PR 2-7）；取代原本外鍵用的 StoreId 索引
+            receipt.HasIndex(r => new { r.StoreId, r.ReceivedAt }).IncludeProperties(r => r.PurchaseOrderId);
         });
 
         modelBuilder.Entity<GoodsReceiptLine>(line =>
         {
             line.HasOne(l => l.Ingredient).WithMany().HasForeignKey(l => l.IngredientId).OnDelete(DeleteBehavior.Restrict);
+            // 外鍵用的 GoodsReceiptId 索引加上報表要用的欄位（PR 2-7）：計算進貨金額、拒收統計時，
+            // 從收貨單找到品項後不必再回到資料表讀取每一筆（否則 SQL Server 會判斷掃描整張表比較便宜）
+            line.HasIndex(l => l.GoodsReceiptId).IncludeProperties(l => new { l.IngredientId, l.AcceptedQty, l.RejectedQty });
             // 數量的資料庫防線：不可為負、不可都是 0；有拒收就要有原因（程式先回 400）
             line.ToTable(t =>
             {
@@ -246,6 +261,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             var types = string.Join(", ", Enum.GetNames<StockLogType>().Select(t => $"'{t}'"));
             log.ToTable(t => t.HasCheckConstraint("CK_StockLogs_Type", $"[Type] IN ({types})"));
             log.HasOne(l => l.GoodsReceipt).WithMany().HasForeignKey(l => l.GoodsReceiptId).OnDelete(DeleteBehavior.Restrict);
+            // 食材消耗報表（從門市的食材找到各自的異動）與刪除食材前的檢查（這項食材有沒有出餐或進貨紀錄）都依食材查詢（PR 2-7）
+            log.HasIndex(l => new { l.IngredientId, l.CreatedAt })
+                .IncludeProperties(l => new { l.Change, l.Type, l.UnitCost });
         });
 
         modelBuilder.Entity<PurchaseOrderLine>(line =>
@@ -256,7 +274,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
             // 同一張叫貨單裡，同一種食材只能出現一次
             line.HasIndex(l => new { l.PurchaseOrderId, l.IngredientId }).IsUnique()
-                .HasDatabaseName(UxPurchaseOrderLineIngredient);
+                .HasDatabaseName(UxPurchaseOrderLineIngredient)
+                .IncludeProperties(l => l.UnitCost);   // 報表計算進貨金額要用叫貨單價（PR 2-7），放進索引就不必回到資料表
 
             // 數量的資料庫防線：叫貨量必須大於 0，已收數量不可為負
             line.ToTable(t =>

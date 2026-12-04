@@ -127,9 +127,11 @@ namespace InventoryApi.Migrations
 
                     b.HasIndex("ReceivedByUserId");
 
-                    b.HasIndex("StoreId");
-
                     b.HasIndex("PurchaseOrderId", "ReceivedAt");
+
+                    b.HasIndex("StoreId", "ReceivedAt");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("StoreId", "ReceivedAt"), new[] { "PurchaseOrderId" });
 
                     b.ToTable("GoodsReceipts");
                 });
@@ -163,6 +165,8 @@ namespace InventoryApi.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("GoodsReceiptId");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("GoodsReceiptId"), new[] { "IngredientId", "AcceptedQty", "RejectedQty" });
 
                     b.HasIndex("IngredientId");
 
@@ -511,6 +515,8 @@ namespace InventoryApi.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_PurchaseOrderLines_PurchaseOrderId_IngredientId");
 
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("PurchaseOrderId", "IngredientId"), new[] { "UnitCost" });
+
                     b.ToTable("PurchaseOrderLines", t =>
                         {
                             t.HasCheckConstraint("CK_PurchaseOrderLines_OrderedQty", "[OrderedQty] > 0");
@@ -608,9 +614,15 @@ namespace InventoryApi.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CreatedAt");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("CreatedAt"), new[] { "StoreId", "ProductId", "Quantity", "UnitPrice", "UnitCost" });
+
                     b.HasIndex("ProductId");
 
-                    b.HasIndex("StoreId");
+                    b.HasIndex("StoreId", "CreatedAt");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("StoreId", "CreatedAt"), new[] { "ProductId", "Quantity", "UnitPrice", "UnitCost" });
 
                     b.ToTable("ServeRecords");
                 });
@@ -818,6 +830,10 @@ namespace InventoryApi.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("GoodsReceiptId");
+
+                    b.HasIndex("IngredientId", "CreatedAt");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("IngredientId", "CreatedAt"), new[] { "Change", "Type", "UnitCost" });
 
                     b.ToTable("StockLogs", t =>
                         {
