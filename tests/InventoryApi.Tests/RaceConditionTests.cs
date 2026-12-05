@@ -422,6 +422,41 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         return order;
     }
 
+    [Fact]
+    public async Task 修改系統設定時鎖住設定那一列_同時進來的其他修改要等它寫完()
+    {
+        // 準備寫入時，另一條連線試著用同樣的方式（UPDLOCK）讀取設定，而且不等待（LOCK_TIMEOUT 0）：
+        // 有鎖住就會立刻失敗（錯誤 1222）。沒有鎖時，兩個修改各自用讀到的舊值寫回，先寫的修改會被蓋掉，
+        // 或拼出違反約束的組合（例如 13 期配上被清掉的起始日）
+        Microsoft.Data.SqlClient.SqlException? blocked = null;
+        await using var db = CreateContextWithInterceptor(async other =>
+        {
+            try
+            {
+                await other.Database.ExecuteSqlRawAsync(
+                    "SET LOCK_TIMEOUT 0; SELECT Id FROM SystemSettings WITH (UPDLOCK) WHERE Id = 1; SET LOCK_TIMEOUT -1;");
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex) { blocked = ex; }
+        });
+        var controller = AsOwnerWithId(new SettingsController(db, TimeProvider.System));
+        decimal original;
+        await using (var before = fx.CreateContext())
+            original = await before.SystemSettings.Select(s => s.TargetFoodCostPercent).SingleAsync();
+        try
+        {
+            var result = await controller.Update(new SettingsRequest { TargetFoodCostPercent = original == 31m ? 32m : 31m });
+
+            Assert.IsType<OkObjectResult>(result);
+            Assert.NotNull(blocked);
+            Assert.Equal(1222, blocked!.Number);   // Lock request time out period exceeded
+        }
+        finally
+        {
+            await using var ctx = fx.CreateContext();   // 還原成測試開始前的值，而不是寫死的 30
+            await ctx.SystemSettings.ExecuteUpdateAsync(x => x.SetProperty(s => s.TargetFoodCostPercent, original));
+        }
+    }
+
     // ---------- 測試輔助 ----------
 
     private const int BossUserId = 1;      // 種子帳號 boss
@@ -479,6 +514,18 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
     private T AsOwner<T>(T controller) where T : ControllerBase
     {
         var identity = new ClaimsIdentity([new Claim(AppClaims.Role, Roles.Owner)], "Test", AppClaims.Username, AppClaims.Role);
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity), RequestServices = api.Services },
+        };
+        return controller;
+    }
+
+    /// <summary>同上，但 Token 也帶使用者 Id（會記錄「誰改的」的 Controller 需要，例如系統設定）</summary>
+    private T AsOwnerWithId<T>(T controller) where T : ControllerBase
+    {
+        var identity = new ClaimsIdentity(
+            [new Claim(AppClaims.Role, Roles.Owner), new Claim(AppClaims.UserId, BossUserId.ToString())], "Test", AppClaims.Username, AppClaims.Role);
         controller.ControllerContext = new ControllerContext
         {
             HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity), RequestServices = api.Services },

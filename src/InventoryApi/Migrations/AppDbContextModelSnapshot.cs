@@ -961,8 +961,34 @@ namespace InventoryApi.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("BusinessType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<bool>("OwnerCanCreatePurchaseOrders")
                         .HasColumnType("bit");
+
+                    b.Property<DateOnly?>("PeriodAnchorDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("ReportingPeriod")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Scale")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<decimal>("TargetFoodCostPercent")
+                        .HasPrecision(4, 1)
+                        .HasColumnType("decimal(4,1)");
+
+                    b.Property<decimal>("TargetLaborCostPercent")
+                        .HasPrecision(4, 1)
+                        .HasColumnType("decimal(4,1)");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("datetime2");
@@ -974,13 +1000,29 @@ namespace InventoryApi.Migrations
 
                     b.HasIndex("UpdatedByUserId");
 
-                    b.ToTable("SystemSettings");
+                    b.ToTable("SystemSettings", t =>
+                        {
+                            t.HasCheckConstraint("CK_SystemSettings_BusinessType", "[BusinessType] IN ('QuickService', 'Beverage', 'FullService', 'Buffet')");
+
+                            t.HasCheckConstraint("CK_SystemSettings_PeriodAnchor", "[ReportingPeriod] <> 'FourWeekPeriods' OR [PeriodAnchorDate] IS NOT NULL");
+
+                            t.HasCheckConstraint("CK_SystemSettings_ReportingPeriod", "[ReportingPeriod] IN ('CalendarMonth', 'FourWeekPeriods')");
+
+                            t.HasCheckConstraint("CK_SystemSettings_Scale", "[Scale] IN ('SingleStore', 'MultiStore', 'Chain')");
+
+                            t.HasCheckConstraint("CK_SystemSettings_Targets", "[TargetFoodCostPercent] BETWEEN 0 AND 100 AND [TargetLaborCostPercent] BETWEEN 0 AND 100");
+                        });
 
                     b.HasData(
                         new
                         {
                             Id = 1,
-                            OwnerCanCreatePurchaseOrders = true
+                            BusinessType = "FullService",
+                            OwnerCanCreatePurchaseOrders = true,
+                            ReportingPeriod = "CalendarMonth",
+                            Scale = "SingleStore",
+                            TargetFoodCostPercent = 30m,
+                            TargetLaborCostPercent = 30m
                         });
                 });
 

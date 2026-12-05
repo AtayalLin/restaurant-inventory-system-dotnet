@@ -166,8 +166,42 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<SystemSetting>(setting =>
         {
             setting.HasOne<AppUser>().WithMany().HasForeignKey(s => s.UpdatedByUserId).OnDelete(DeleteBehavior.Restrict);
-            // 預設值以「單店的小餐廳不用改任何設定就能使用」為原則（設計文件 3.7）
-            setting.HasData(new SystemSetting { Id = SystemSetting.SingletonId, OwnerCanCreatePurchaseOrders = true });
+
+            // 規模、業態、報表期間（PR 2-9）：以文字存放，資料庫看得懂；CHECK 約束擋下程式以外的錯誤值
+            setting.Property(s => s.Scale).HasConversion<string>().HasMaxLength(20);
+            setting.Property(s => s.BusinessType).HasConversion<string>().HasMaxLength(20);
+            setting.Property(s => s.ReportingPeriod).HasConversion<string>().HasMaxLength(20);
+            setting.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_SystemSettings_Scale",
+                    $"[Scale] IN ({string.Join(", ", Enum.GetNames<RestaurantScale>().Select(n => $"'{n}'"))})");
+                t.HasCheckConstraint("CK_SystemSettings_BusinessType",
+                    $"[BusinessType] IN ({string.Join(", ", Enum.GetNames<BusinessType>().Select(n => $"'{n}'"))})");
+                t.HasCheckConstraint("CK_SystemSettings_ReportingPeriod",
+                    $"[ReportingPeriod] IN ({string.Join(", ", Enum.GetNames<ReportingPeriodType>().Select(n => $"'{n}'"))})");
+                // 13 期一定要有起始日（程式先回 400）
+                t.HasCheckConstraint("CK_SystemSettings_PeriodAnchor",
+                    $"[ReportingPeriod] <> '{nameof(ReportingPeriodType.FourWeekPeriods)}' OR [PeriodAnchorDate] IS NOT NULL");
+                t.HasCheckConstraint("CK_SystemSettings_Targets",
+                    "[TargetFoodCostPercent] BETWEEN 0 AND 100 AND [TargetLaborCostPercent] BETWEEN 0 AND 100");
+            });
+
+            // 預設值以「單店的小餐廳不用改任何設定就能使用」為原則（設計文件 3.7）。
+            // 每個欄位都寫死，不依賴模型的初始值：之後調整初始值時，EF Core 不會產生 UpdateData，
+            // 把正式環境裡老闆已經改過的設定蓋回預設。這裡的值不要改。
+            // 要改預設請同時改 RestaurantPresets 與 SystemSetting 的初始值（設定那一筆不存在時用初始值）；
+            // 兩者一致由單元測試「模型的初始值就是單店正餐的建議值」保證
+            setting.HasData(new SystemSetting
+            {
+                Id = SystemSetting.SingletonId,
+                Scale = RestaurantScale.SingleStore,
+                BusinessType = BusinessType.FullService,
+                OwnerCanCreatePurchaseOrders = true,
+                ReportingPeriod = ReportingPeriodType.CalendarMonth,
+                PeriodAnchorDate = null,
+                TargetFoodCostPercent = 30m,
+                TargetLaborCostPercent = 30m,
+            });
         });
 
         // ---------- 庫存標準量（PR 2-3b） ----------

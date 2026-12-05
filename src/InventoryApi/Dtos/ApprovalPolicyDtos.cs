@@ -100,12 +100,3 @@ public record ApprovalPolicyResponse(
         p.StartDate, p.EndDate, p.RowVersion);
 }
 
-/// <summary>系統設定（GET、PUT /api/settings）</summary>
-public record SettingsResponse(bool OwnerCanCreatePurchaseOrders);
-
-/// <summary>修改系統設定：每個設定都必須明確送出，避免漏送時被當成 false 而悄悄關閉功能</summary>
-public class SettingsRequest
-{
-    [Required(ErrorMessage = "請提供 ownerCanCreatePurchaseOrders")]
-    public bool? OwnerCanCreatePurchaseOrders { get; set; }
-}

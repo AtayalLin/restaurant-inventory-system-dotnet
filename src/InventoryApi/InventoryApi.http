@@ -461,3 +461,36 @@ Authorization: Bearer {{bossToken}}
 ### 51. 拆單標記：同一門市同一食材，7 天內多張店長自行核准的單，合計超過單張上限（只標記、不阻擋）
 GET {{host}}/api/reports/split-order-flags?from=2026-12-01&to=2026-12-31
 Authorization: Bearer {{bossToken}}
+
+### ==================== 餐廳規模與業態（PR 2-9） ====================
+# 老闆選擇規模與業態，系統帶入建議值（老闆可不可以建單、成本目標值；報表期間不會被重設）；之後仍可個別調整
+# 規模：SingleStore（單店）、MultiStore（中型）、Chain（大型連鎖）；業態：QuickService、Beverage、FullService、Buffet
+
+### 52. 查看目前的設定（customizations 列出和建議值不同的項目；targetPrimeCostPercent＝食材＋人事）
+GET {{host}}/api/settings
+Authorization: Bearer {{bossToken}}
+
+### 53. 套用「大型連鎖・速食」的建議值（老闆不再建單、目標 29%／27%）；執行 55 改回預設
+POST {{host}}/api/settings/preset
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "scale": "Chain", "businessType": "QuickService" }
+
+### 54. 個別調整：只改有送的項目（例如改用 13 期，起始日必填）
+PUT {{host}}/api/settings
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "reportingPeriod": "FourWeekPeriods", "periodAnchorDate": "2026-01-05", "targetFoodCostPercent": 31.5 }
+
+### 55. 改回預設（單店・正餐）
+POST {{host}}/api/settings/preset
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "scale": "SingleStore", "businessType": "FullService" }
+
+### 56. 報表期間：與這段日期重疊的期間（自然月或 13 期，依設定）
+GET {{host}}/api/reporting-periods?from=2026-01-01&to=2026-06-30
+Authorization: Bearer {{token}}
