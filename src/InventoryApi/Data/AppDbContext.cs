@@ -17,6 +17,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public const string UxRecipeItemProductIngredient = "IX_RecipeItems_ProductId_IngredientId";
     public const string FkPurchaseOrderLineIngredient = "FK_PurchaseOrderLines_Ingredients_IngredientId";
     public const string UxPurchaseOrderLineIngredient = "IX_PurchaseOrderLines_PurchaseOrderId_IngredientId";
+    public const string UxStockLogRequest = "UX_StockLogs_RequestId";
     public const string UxDefaultPolicyPerStore = "IX_StoreApprovalPolicies_StoreId_Default";
     public const string FkCampaignItemIngredient = "FK_StockLevelCampaignItems_Ingredients_IngredientId";
     public const string FkCampaignItemCampaign = "FK_StockLevelCampaignItems_StockLevelCampaigns_CampaignId";
@@ -303,6 +304,27 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             var types = string.Join(", ", Enum.GetNames<StockLogType>().Select(t => $"'{t}'"));
             log.ToTable(t => t.HasCheckConstraint("CK_StockLogs_Type", $"[Type] IN ({types})"));
             log.HasOne(l => l.GoodsReceipt).WithMany().HasForeignKey(l => l.GoodsReceiptId).OnDelete(DeleteBehavior.Restrict);
+            // 損耗（PR 2-10）：原因以文字存放；「損耗一定有原因、其他類型一定沒有」由 CHECK 約束保證（程式先驗證）
+            log.Property(l => l.WasteReason).HasConversion<string>().HasMaxLength(20);
+            var wasteReasons = string.Join(", ", Enum.GetNames<WasteReason>().Select(r => $"'{r}'"));
+            // 注意 NULL：「NULL IN (...)」的結果是「未知」，CHECK 約束遇到未知會放行，所以要明確寫 IS NOT NULL
+            log.ToTable(t => t.HasCheckConstraint("CK_StockLogs_WasteReason",
+                $"([Type] = '{nameof(StockLogType.Waste)}' AND [WasteReason] IS NOT NULL AND [WasteReason] IN ({wasteReasons})) " +
+                $"OR ([Type] <> '{nameof(StockLogType.Waste)}' AND [WasteReason] IS NULL)"));
+            // 登記的人：帳號不能刪除（Restrict），紀錄才查得到是誰登記的
+            log.HasOne<AppUser>().WithMany().HasForeignKey(l => l.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            // 外鍵的索引只建在有值的列（篩選索引）：只有損耗會記錄登記者，數百萬筆出餐紀錄都是 null，
+            // 一般索引會讓每一次出餐多維護一筆索引資料（PR 2-7 的原則：每個索引都要值得它的寫入成本）
+            log.HasIndex(l => l.CreatedByUserId).HasFilter("[CreatedByUserId] IS NOT NULL");
+            // 請求編號的唯一索引（只建在有編號的列）：同一個人重送同一個損耗請求時，同一項食材、同一個原因不會寫入兩次。
+            // 包含登記者：不同的人剛好用了相同的編號時互不影響（各自的重送判斷也只看自己的紀錄）
+            log.HasIndex(l => new { l.RequestId, l.CreatedByUserId, l.IngredientId, l.WasteReason }).IsUnique()
+                .HasFilter("[RequestId] IS NOT NULL").HasDatabaseName(UxStockLogRequest);
+            // 損耗列表與損耗報表依「損耗＋期間」查詢：只包含損耗的篩選索引很小，出餐寫入時也不必維護它
+            // （(IngredientId, CreatedAt) 索引的 INCLUDE 沒有原因與備註，全部門市的查詢也用不到它）
+            log.HasIndex(l => l.CreatedAt).HasFilter($"[Type] = '{nameof(StockLogType.Waste)}'")
+                .IncludeProperties(l => new { l.IngredientId, l.Change, l.UnitCost, l.WasteReason, l.Note, l.CreatedByUserId, l.RequestId })
+                .HasDatabaseName("IX_StockLogs_Waste_CreatedAt");
             // 食材消耗報表（從門市的食材找到各自的異動）與刪除食材前的檢查（這項食材有沒有出餐或進貨紀錄）都依食材查詢（PR 2-7）
             log.HasIndex(l => new { l.IngredientId, l.CreatedAt })
                 .IncludeProperties(l => new { l.Change, l.Type, l.UnitCost });

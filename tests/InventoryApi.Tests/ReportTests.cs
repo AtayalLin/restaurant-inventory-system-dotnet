@@ -89,7 +89,7 @@ public class ReportTests(DatabaseFixture db, ApiFactory api)
         var response = await boss.DeleteAsync($"/api/ingredients/{s.EggId}");
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Contains("出餐或進貨紀錄", await response.Content.ReadAsStringAsync());
+        Assert.Contains("出餐、進貨或損耗紀錄", await response.Content.ReadAsStringAsync());
     }
 
     // ==================== 每日營運快報 ====================

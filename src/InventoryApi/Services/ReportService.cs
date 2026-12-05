@@ -96,7 +96,7 @@ public class ReportService(AppDbContext db, StockLevelService stockLevels)
     // ==================== 食材消耗 ====================
 
     /// <summary>
-    /// 食材消耗：每項食材的理論用量（出餐依配方扣的量）、進貨量與理論成本，依理論成本由高到低。
+    /// 食材消耗：每項食材的理論用量（出餐依配方扣的量）、進貨量、調整量、損耗（PR 2-10）與理論成本，依理論成本由高到低。
     /// 業界的「理論 vs 實際用量」需要盤點才算得出實際用量，列為後續功能
     /// </summary>
     public async Task<List<ConsumptionRow>> ConsumptionAsync(int? storeId, DateOnly from, DateOnly to)
@@ -115,16 +115,67 @@ public class ReportService(AppDbContext db, StockLevelService stockLevels)
                 Cost = -g.Sum(x => x.Log.Type == StockLogType.Serve ? x.Log.Change * x.Log.UnitCost : 0),
                 Received = g.Sum(x => x.Log.Type == StockLogType.Receive ? x.Log.Change : 0),
                 Adjusted = g.Sum(x => x.Log.Type == StockLogType.Adjust ? x.Log.Change : 0),
+                // 損耗（PR 2-10）：負數轉成正的數量；金額用登記當時的單價
+                Wasted = -g.Sum(x => x.Log.Type == StockLogType.Waste ? x.Log.Change : 0),
+                WasteCost = -g.Sum(x => x.Log.Type == StockLogType.Waste ? x.Log.Change * x.Log.UnitCost : 0),
             })
             .ToListAsync();
 
         // 排序要能完全決定順序：不同門市可以有同名、同成本的食材，最後依門市與食材 Id，每次查詢的順序都一樣。
         // 名稱用 Ordinal（逐字元）比較：預設的比較方式會隨伺服器的語系設定改變中文的先後順序
         return rows
-            .Select(r => new ConsumptionRow(r.Id, r.StoreId, r.Name, r.Unit, r.Usage, r.Received, r.Adjusted, RoundMoney(r.Cost)))
+            .Select(r => new ConsumptionRow(r.Id, r.StoreId, r.Name, r.Unit, r.Usage, r.Received, r.Adjusted, RoundMoney(r.Cost),
+                r.Wasted, RoundMoney(r.WasteCost)))
             .OrderByDescending(r => r.TheoreticalCost).ThenBy(r => r.Name, StringComparer.Ordinal)
             .ThenBy(r => r.StoreId).ThenBy(r => r.IngredientId)
             .ToList();
+    }
+
+    // ==================== 損耗報表（PR 2-10） ====================
+
+    /// <summary>
+    /// 損耗報表：期間內的損耗金額，依原因與食材統計，並和營業額比較（損耗占營業額）。
+    /// 金額用登記當時的單價，之後漲價不會改變過去的報表
+    /// </summary>
+    public async Task<WasteReportResponse> WasteAsync(int? storeId, DateOnly from, DateOnly to)
+    {
+        var (start, end) = TaipeiCalendar.DayRangeUtc(from, to);
+        var waste = db.StockLogs
+            .Where(l => l.Type == StockLogType.Waste && l.CreatedAt >= start && l.CreatedAt < end)
+            .Join(db.Ingredients, l => l.IngredientId, i => i.Id, (l, i) => new { Log = l, Ingredient = i })
+            .Where(x => storeId == null || x.Ingredient.StoreId == storeId);
+
+        // 一次查出（原因 × 食材）的小計，再在記憶體裡彙總成兩個表格：兩次分開查詢的話，
+        // 中間剛好有人登記損耗，「依原因」和「依食材」的合計就會對不起來
+        var detail = await waste
+            .GroupBy(x => new { x.Log.WasteReason, x.Ingredient.Id, x.Ingredient.StoreId, x.Ingredient.Name, x.Ingredient.Unit })
+            .Select(g => new
+            {
+                Reason = g.Key.WasteReason, g.Key.Id, g.Key.StoreId, g.Key.Name, g.Key.Unit, Entries = g.Count(),
+                Quantity = -g.Sum(x => x.Log.Change), Cost = -g.Sum(x => x.Log.Change * x.Log.UnitCost),
+            })
+            .ToListAsync();
+        var byReason = detail.GroupBy(d => d.Reason)
+            .Select(g => new { Reason = g.Key, Entries = g.Sum(d => d.Entries), Cost = g.Sum(d => d.Cost) }).ToList();
+        var byIngredient = detail.GroupBy(d => new { d.Id, d.StoreId, d.Name, d.Unit })
+            .Select(g => new { g.Key.Id, g.Key.StoreId, g.Key.Name, g.Key.Unit, Quantity = g.Sum(d => d.Quantity), Cost = g.Sum(d => d.Cost) })
+            .ToList();
+        var sales = await Serves(storeId, start, end).SumAsync(r => (decimal?)(r.Quantity * r.UnitPrice)) ?? 0m;
+
+        // 合計與占比用精確值計算，最後才四捨五入（避免「各列加起來」和「合計」差一點）
+        var total = byReason.Sum(r => r.Cost);
+        return new WasteReportResponse(
+            RoundMoney(total), RoundMoney(sales), Percent(total, sales),
+            byReason
+                .Select(r => new WasteByReasonRow(r.Reason!.Value.ToString(), WasteReasons.Text(r.Reason!.Value), r.Entries,
+                    RoundMoney(r.Cost), Percent(r.Cost, total)))
+                .OrderByDescending(r => r.Cost).ThenBy(r => r.Reason, StringComparer.Ordinal)
+                .ToList(),
+            byIngredient
+                .Select(r => new WasteByIngredientRow(r.Id, r.StoreId, r.Name, r.Unit, r.Quantity, RoundMoney(r.Cost)))
+                .OrderByDescending(r => r.Cost).ThenBy(r => r.Name, StringComparer.Ordinal)
+                .ThenBy(r => r.StoreId).ThenBy(r => r.IngredientId)
+                .ToList());
     }
 
     // ==================== 低庫存清單 ====================

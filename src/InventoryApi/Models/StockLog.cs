@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace InventoryApi.Models;
 
-/// <summary>庫存異動紀錄：每次扣庫存或進貨都寫一筆，方便追查</summary>
+/// <summary>庫存異動紀錄：每次扣庫存、進貨、調整或損耗都寫一筆，方便追查</summary>
 public class StockLog
 {
     public int Id { get; set; }
@@ -29,6 +29,19 @@ public class StockLog
     public int? GoodsReceiptId { get; set; }
     public GoodsReceipt? GoodsReceipt { get; set; }
 
+    // 損耗的原因（PR 2-10）：只有損耗才有，其他類型為 null（資料庫的 CHECK 約束保證）
+    public WasteReason? WasteReason { get; set; }
+
+    // 損耗的備註（PR 2-10），例如「冷藏太久」；選填
+    [MaxLength(200)]
+    public string? Note { get; set; }
+
+    // 登記的人（PR 2-10 起的損耗會記錄）；之前的紀錄沒有記錄操作者，為 null
+    public int? CreatedByUserId { get; set; }
+
+    // 前端產生的請求編號（PR 2-10）：連點兩下或網路逾時後重送同一個損耗請求時，只扣一次庫存
+    public Guid? RequestId { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;  // 一律存 UTC，顯示時再轉台灣時間
 }
 
@@ -38,4 +51,36 @@ public enum StockLogType
     Serve,     // 出餐扣庫存
     Receive,   // 收貨入庫
     Adjust,    // 手動調整庫存（例如盤點短少，PR 2-5）：消耗報表才對得起帳
+    Waste,     // 損耗（PR 2-10）：過期、掉落、做錯等「已知原因」的損失，和無法解釋的差異分開
+}
+
+/// <summary>
+/// 損耗原因（PR 2-10）：固定清單，不設「其他」。每個原因對應一個要改善的流程
+/// （MarketMan、MarginEdge、Toast 的做法；Supy 也建議拿掉大雜燴的選項，否則大家都會選它）
+/// </summary>
+public enum WasteReason
+{
+    Expired,     // 過期腐壞 → 叫貨量、先進先出
+    Dropped,     // 掉落污染 → 動線、容器
+    PrepError,   // 做錯重做 → 教育訓練、出單
+    OverPrep,    // 備料過量 → 備料量的估算
+    StaffMeal,   // 員工餐 → 依店內規定
+    Comp,        // 招待 → 招待規定
+    Donation,    // 捐贈
+}
+
+/// <summary>損耗原因的中文名稱</summary>
+public static class WasteReasons
+{
+    public static string Text(WasteReason reason) => reason switch
+    {
+        WasteReason.Expired => "過期腐壞",
+        WasteReason.Dropped => "掉落污染",
+        WasteReason.PrepError => "做錯重做",
+        WasteReason.OverPrep => "備料過量",
+        WasteReason.StaffMeal => "員工餐",
+        WasteReason.Comp => "招待",
+        WasteReason.Donation => "捐贈",
+        _ => reason.ToString(),
+    };
 }

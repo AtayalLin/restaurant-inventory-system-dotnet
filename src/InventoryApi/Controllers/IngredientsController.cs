@@ -174,7 +174,7 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
         const string usedByRecipe = "此食材仍被商品配方使用，無法刪除";
         const string usedByPurchaseOrder = "此食材已用於叫貨單，無法刪除";
         const string usedByCampaign = "此食材已用於庫存活動，請先從活動中移除（或刪除已結束的活動）";
-        const string hasStockLogs = "此食材已有出餐或進貨紀錄，刪除後報表會缺少它的歷史資料，因此無法刪除；" +
+        const string hasStockLogs = "此食材已有出餐、進貨或損耗紀錄，刪除後報表會缺少它的歷史資料，因此無法刪除；" +
                                     "如果不再使用，可以把安全庫存設為 0，就不會出現在低庫存清單";
         if (await db.RecipeItems.AnyAsync(r => r.IngredientId == id))
             return Problem(statusCode: 409, title: usedByRecipe);
@@ -183,9 +183,11 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
             return Problem(statusCode: 409, title: usedByPurchaseOrder);
         if (await db.StockLevelCampaignItems.AnyAsync(i => i.IngredientId == id))
             return Problem(statusCode: 409, title: usedByCampaign);
-        // 出餐與進貨紀錄是報表（食材消耗）的來源，與「有出餐紀錄的商品不能刪除」相同的原則（PR 2-5）。
-        // 只在程式檢查、沒有外鍵：這兩種紀錄只會由出餐（要有配方）或收貨（要有叫貨單）產生，
-        // 而配方與叫貨單都有外鍵擋住刪除，所以檢查之後、刪除之前不會冒出新的出餐或進貨紀錄
+        // 出餐、進貨與損耗（PR 2-10）紀錄是報表（食材消耗、損耗）的來源，與「有出餐紀錄的商品不能刪除」相同的原則（PR 2-5）。
+        // 只在程式檢查、沒有外鍵。檢查之後、刪除之前冒出新紀錄的情況：
+        // - 出餐、進貨：要有配方或叫貨單，兩者都有外鍵擋住刪除
+        // - 損耗：可以登記在沒有配方、沒有叫貨單的食材上，但損耗會用 UPDATE 扣庫存，食材的版本號跟著改變，
+        //   下面的刪除被樂觀鎖擋下（409）；反過來刪除先完成時，損耗的 UPDATE 影響 0 筆，整批回滾並說明食材已被刪除
         if (await db.StockLogs.AnyAsync(l => l.IngredientId == id && l.Type != StockLogType.Adjust))
             return Problem(statusCode: 409, title: hasStockLogs);
 

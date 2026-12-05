@@ -102,6 +102,7 @@ public class PurchaseOrdersController(PurchaseOrderService orders, StockLevelSer
     // POST /api/purchase-orders/1/receipts：收貨入庫（員工、店長；老闆在系統設定開啟時也可以），需帶 rowVersion
     // 員工負責現場驗收（設計文件第 2 節），所以三種角色都能呼叫；老闆的限制屬於業務規則，在 Service 判斷
     [HttpPost("{id:int}/receipts")]
+    [Authorize(Roles = Roles.AnyStoreRole)]
     public async Task<IActionResult> Receive(int id, GoodsReceiptRequest req)
     {
         var result = await receipts.ReceiveAsync(id, req, User.GetStoreScope(), User.GetUserId(), IsOwner);

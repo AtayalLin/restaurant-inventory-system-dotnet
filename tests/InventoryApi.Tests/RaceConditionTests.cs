@@ -457,6 +457,51 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         }
     }
 
+    [Fact]
+    public async Task 出餐時剛好有人登記損耗_兩筆都扣到()
+    {
+        var productId = await CreateStoreProductAsync();   // 配方：高麗菜 10g
+        await SetCabbageStockAsync(99999m);
+
+        // 出餐已讀到庫存、準備寫入時，另一位員工登記了 25g 的損耗（原子更新，食材的版本號會改變）
+        await using var db = CreateContextWithInterceptor(async other =>
+        {
+            var logged = await new WasteService(other, TimeProvider.System).LogAsync(WasteOf(25m), HeadStoreId, ManagerUserId,
+                byOwner: false, canSeeCosts: true);
+            Assert.Equal(ResultStatus.Success, logged.Status);
+        });
+        var result = await new InventoryService(db, TimeProvider.System).ServeAsync(productId, quantity: 1, storeId: HeadStoreId);
+
+        // 出餐遇到版本衝突、重新讀取後重試：損耗沒有被出餐蓋掉
+        Assert.Equal(ServeStatus.Success, result.Status);
+        Assert.Equal(99999m - 10m - 25m, await GetCabbageStockAsync());
+    }
+
+    [Fact]
+    public async Task 登記損耗時剛好有人出餐_兩筆都扣到()
+    {
+        var productId = await CreateStoreProductAsync();
+        await SetCabbageStockAsync(99999m);
+
+        // 損耗的紀錄已寫入、還沒扣庫存時，另一位員工出餐（扣 10g 並提交）
+        await using var db = CreateContextWithInterceptor(async other =>
+        {
+            var served = await new InventoryService(other, TimeProvider.System).ServeAsync(productId, quantity: 1, storeId: HeadStoreId);
+            Assert.Equal(ServeStatus.Success, served.Status);
+        }, When.AfterSave);
+        var result = await new WasteService(db, TimeProvider.System).LogAsync(WasteOf(25m), HeadStoreId, ManagerUserId,
+            byOwner: false, canSeeCosts: true);
+
+        // 損耗用「Stock = Stock − 25」的單一 UPDATE：改成讀出再寫回時，會蓋掉出餐扣的 10g
+        Assert.Equal(ResultStatus.Success, result.Status);
+        Assert.Equal(99999m - 10m - 25m, await GetCabbageStockAsync());
+    }
+
+    private static WasteRequest WasteOf(decimal quantity) => new()
+    {
+        Lines = [new WasteLineRequest { IngredientId = Cabbage, Quantity = quantity, Reason = nameof(WasteReason.Expired) }],
+    };
+
     // ---------- 測試輔助 ----------
 
     private const int BossUserId = 1;      // 種子帳號 boss

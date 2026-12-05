@@ -33,6 +33,7 @@ public static class Permissions
     public const string PurchaseOrdersCancel = "purchaseOrders.cancel";    // 取消叫貨單
     public const string PurchaseOrdersClose = "purchaseOrders.close";      // 短收結案
     public const string ReceiptsCreate = "receipts.create";                // 收貨入庫
+    public const string WasteLog = "waste.log";                            // 登記損耗（PR 2-10）
     public const string StockLevelsManage = "stockLevels.manage";          // 庫存活動與標準量修改紀錄
     public const string ApprovalPoliciesView = "approvalPolicies.view";    // 查看核准規則
     public const string ApprovalPoliciesManage = "approvalPolicies.manage"; // 新增、修改、刪除核准規則
@@ -46,24 +47,24 @@ public static class Permissions
     [
         Serve, IngredientsView, IngredientsManage, IngredientsManageHeadquarters, CostsView, ProductsView, ProductsManage, ProductsManageHeadquarters,
         PurchaseOrdersView, PurchaseOrdersCreate, PurchaseOrdersApprove, PurchaseOrdersApproveOwnerLevel, PurchaseOrdersCancel, PurchaseOrdersClose,
-        ReceiptsCreate, StockLevelsManage, ApprovalPoliciesView, ApprovalPoliciesManage, SettingsManage,
+        ReceiptsCreate, WasteLog, StockLevelsManage, ApprovalPoliciesView, ApprovalPoliciesManage, SettingsManage,
         ReportsLowStock, ReportsOperations, ReportsChain,
     ];
 
     /// <summary>依角色與系統設定算出權限清單</summary>
-    /// <param name="ownerCanCreatePurchaseOrders">系統設定「老闆可以建單」：關閉時老闆不能建單、也不能收貨（大型連鎖模式）</param>
+    /// <param name="ownerCanCreatePurchaseOrders">系統設定「老闆可以建單」：關閉時老闆不能建單、收貨、登記損耗（大型連鎖模式，日常作業交給門市）</param>
     public static IReadOnlyList<string> For(string role, bool ownerCanCreatePurchaseOrders) => role switch
     {
-        // 老闆（總部）：全部；只有「建單、收貨」跟著系統設定（大型連鎖關閉後，日常叫貨與收貨交給門市）
+        // 老闆（總部）：全部；「建單、收貨、登記損耗」這些日常作業跟著系統設定（大型連鎖關閉後交給門市）
         Roles.Owner => ownerCanCreatePurchaseOrders
             ? All
-            : All.Except([PurchaseOrdersCreate, ReceiptsCreate]).ToList(),
+            : All.Except([PurchaseOrdersCreate, ReceiptsCreate, WasteLog]).ToList(),
         // 店長：自己門市的日常管理。不能定單價（核准金額以單價計算）、不能改總部的食材與商品（各店份量要一致）、
         // 不能核准超出規則的單、不能改核准規則與系統設定
         Roles.Manager => All.Except([IngredientsManageHeadquarters, ProductsManageHeadquarters, PurchaseOrdersApproveOwnerLevel,
             ApprovalPoliciesManage, SettingsManage]).ToList(),
         // 員工：現場作業（出餐、收貨、看該補什麼），看不到任何金額
-        Roles.Staff => [Serve, IngredientsView, ProductsView, PurchaseOrdersView, ReceiptsCreate, ReportsLowStock],
+        Roles.Staff => [Serve, IngredientsView, ProductsView, PurchaseOrdersView, ReceiptsCreate, WasteLog, ReportsLowStock],
         // 白名單：不認得的角色沒有任何權限（之後新增角色時要明確加在這裡）
         _ => [],
     };

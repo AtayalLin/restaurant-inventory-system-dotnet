@@ -23,6 +23,7 @@ public class PermissionTests(DatabaseFixture db, ApiFactory api)
         Permissions.CostsView, Permissions.ProductsView, Permissions.ProductsManage, Permissions.ProductsManageHeadquarters,
         Permissions.PurchaseOrdersView, Permissions.PurchaseOrdersCreate, Permissions.PurchaseOrdersApprove,
         Permissions.PurchaseOrdersApproveOwnerLevel, Permissions.PurchaseOrdersCancel, Permissions.PurchaseOrdersClose, Permissions.ReceiptsCreate,
+        Permissions.WasteLog,
         Permissions.StockLevelsManage, Permissions.ApprovalPoliciesView, Permissions.ApprovalPoliciesManage,
         Permissions.SettingsManage, Permissions.ReportsLowStock, Permissions.ReportsOperations, Permissions.ReportsChain,
     ];
@@ -35,7 +36,7 @@ public class PermissionTests(DatabaseFixture db, ApiFactory api)
     private static readonly string[] StaffExpected =
     [
         Permissions.Serve, Permissions.IngredientsView, Permissions.ProductsView, Permissions.PurchaseOrdersView,
-        Permissions.ReceiptsCreate, Permissions.ReportsLowStock,
+        Permissions.ReceiptsCreate, Permissions.WasteLog, Permissions.ReportsLowStock,
     ];
 
     [Fact]
@@ -71,6 +72,7 @@ public class PermissionTests(DatabaseFixture db, ApiFactory api)
 
             Assert.DoesNotContain(Permissions.PurchaseOrdersCreate, me!.Permissions);
             Assert.DoesNotContain(Permissions.ReceiptsCreate, me.Permissions);
+            Assert.DoesNotContain(Permissions.WasteLog, me.Permissions);   // 登記損耗也是日常作業（PR 2-10）
             Assert.Contains(Permissions.PurchaseOrdersApprove, me.Permissions);   // 核准、結案不受這個設定影響
             Assert.Contains(Permissions.PurchaseOrdersClose, me.Permissions);
             // 清單與 API 一致：沒有建單權限時，建單回 403（服務層先檢查設定，再檢查其他內容）
@@ -180,6 +182,9 @@ public class PermissionTests(DatabaseFixture db, ApiFactory api)
             Permissions.PurchaseOrdersCancel => await client.PostAsJsonAsync("/api/purchase-orders/999999/cancel", new { }),
             Permissions.PurchaseOrdersClose => await client.PostAsJsonAsync("/api/purchase-orders/999999/close", new { reason = "探測" }),
             Permissions.ReceiptsCreate => await ProbeReceiveAsync(username),
+            // 不存在的食材：允許時 400（店長、員工：食材不存在；老闆：要指定門市）；老闆在設定關閉時先回 403，不會扣任何庫存
+            Permissions.WasteLog => await client.PostAsJsonAsync("/api/waste",
+                new { lines = new[] { new { ingredientId = 999_999, quantity = 1, reason = "Expired" } } }),
             Permissions.StockLevelsManage => await client.GetAsync("/api/stock-level-campaigns"),
             Permissions.ApprovalPoliciesView => await client.GetAsync("/api/approval-policies"),
             Permissions.ApprovalPoliciesManage => await client.PostAsJsonAsync("/api/approval-policies", new { }),

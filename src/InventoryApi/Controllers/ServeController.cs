@@ -9,7 +9,7 @@ namespace InventoryApi.Controllers;
 /// <summary>出餐 API：POST /api/products/{id}/serve。三種角色都可出餐，但只能出自己門市的商品</summary>
 [ApiController]
 [Route("api/products")]
-[Authorize(Roles = Roles.Owner + "," + Roles.Manager + "," + Roles.Staff)]
+[Authorize(Roles = Roles.AnyStoreRole)]
 public class ServeController(InventoryService inventory) : ControllerBase
 {
     [HttpPost("{id:int}/serve")]

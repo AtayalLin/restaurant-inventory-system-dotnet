@@ -70,7 +70,8 @@ public record ProductSalesRow(
 /// <param name="TheoreticalCost">理論成本＝Σ（每次出餐的用量 × 當時的食材單價）；與商品銷售排行的食材成本使用相同的基準</param>
 public record ConsumptionRow(
     int IngredientId, int StoreId, string Name, string Unit,
-    decimal TheoreticalUsage, decimal ReceivedQty, decimal AdjustedQty, decimal TheoreticalCost);
+    decimal TheoreticalUsage, decimal ReceivedQty, decimal AdjustedQty, decimal TheoreticalCost,
+    decimal WastedQty, decimal WasteCost);   // 損耗（PR 2-10）：進貨 − 用量 − 損耗 ＋ 調整 ＝ 庫存變化
 
 /// <summary>
 /// 低庫存清單的一列（GET /api/reports/low-stock）：今天有效的安全庫存（活動期間是活動的值）以下的食材。

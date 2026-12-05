@@ -494,3 +494,30 @@ Content-Type: application/json
 ### 56. 報表期間：與這段日期重疊的期間（自然月或 13 期，依設定）
 GET {{host}}/api/reporting-periods?from=2026-01-01&to=2026-06-30
 Authorization: Bearer {{token}}
+
+### ==================== 損耗登記（PR 2-10） ====================
+# 原因只能是固定清單：Expired（過期腐壞）、Dropped（掉落污染）、PrepError（做錯重做）、OverPrep（備料過量）、
+# StaffMeal（員工餐）、Comp（招待）、Donation（捐贈）；沒有「其他」
+# requestId（選填）：每次登記產生一個新的 GUID，重送同一個請求只會扣一次
+
+### 57. 店長登記損耗（高麗菜過期 200g、豬肉片掉落 50g；應回 201，庫存跟著扣）
+POST {{host}}/api/waste
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "requestId": "3f0c9a52-6c1e-4f6b-9a0d-2b7c1e5d8a41", "lines": [ { "ingredientId": 1, "quantity": 200, "reason": "Expired", "note": "冷藏太久" }, { "ingredientId": 2, "quantity": 50, "reason": "Dropped" } ] }
+
+### 58. 用同一個 requestId 再送一次（模擬網路逾時後重送）：回傳第一次的結果，庫存不會再扣
+POST {{host}}/api/waste
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "requestId": "3f0c9a52-6c1e-4f6b-9a0d-2b7c1e5d8a41", "lines": [ { "ingredientId": 1, "quantity": 200, "reason": "Expired", "note": "冷藏太久" }, { "ingredientId": 2, "quantity": 50, "reason": "Dropped" } ] }
+
+### 59. 損耗紀錄（員工也看得到，但沒有金額）與損耗報表（老闆、店長）
+GET {{host}}/api/waste?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/reports/waste?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{token}}

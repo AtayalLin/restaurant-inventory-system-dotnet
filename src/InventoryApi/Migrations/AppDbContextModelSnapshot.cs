@@ -807,16 +807,26 @@ namespace InventoryApi.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<int?>("CreatedByUserId")
+                        .HasColumnType("int");
+
                     b.Property<int?>("GoodsReceiptId")
                         .HasColumnType("int");
 
                     b.Property<int>("IngredientId")
                         .HasColumnType("int");
 
+                    b.Property<string>("Note")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<string>("Reason")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid?>("RequestId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("Type")
                         .IsRequired()
@@ -827,7 +837,20 @@ namespace InventoryApi.Migrations
                         .HasPrecision(10, 4)
                         .HasColumnType("decimal(10,4)");
 
+                    b.Property<string>("WasteReason")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("CreatedAt")
+                        .HasDatabaseName("IX_StockLogs_Waste_CreatedAt")
+                        .HasFilter("[Type] = 'Waste'");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("CreatedAt"), new[] { "IngredientId", "Change", "UnitCost", "WasteReason", "Note", "CreatedByUserId", "RequestId" });
+
+                    b.HasIndex("CreatedByUserId")
+                        .HasFilter("[CreatedByUserId] IS NOT NULL");
 
                     b.HasIndex("GoodsReceiptId");
 
@@ -835,9 +858,16 @@ namespace InventoryApi.Migrations
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("IngredientId", "CreatedAt"), new[] { "Change", "Type", "UnitCost" });
 
+                    b.HasIndex("RequestId", "CreatedByUserId", "IngredientId", "WasteReason")
+                        .IsUnique()
+                        .HasDatabaseName("UX_StockLogs_RequestId")
+                        .HasFilter("[RequestId] IS NOT NULL");
+
                     b.ToTable("StockLogs", t =>
                         {
-                            t.HasCheckConstraint("CK_StockLogs_Type", "[Type] IN ('Serve', 'Receive', 'Adjust')");
+                            t.HasCheckConstraint("CK_StockLogs_Type", "[Type] IN ('Serve', 'Receive', 'Adjust', 'Waste')");
+
+                            t.HasCheckConstraint("CK_StockLogs_WasteReason", "([Type] = 'Waste' AND [WasteReason] IS NOT NULL AND [WasteReason] IN ('Expired', 'Dropped', 'PrepError', 'OverPrep', 'StaffMeal', 'Comp', 'Donation')) OR ([Type] <> 'Waste' AND [WasteReason] IS NULL)");
                         });
                 });
 
@@ -1277,6 +1307,11 @@ namespace InventoryApi.Migrations
 
             modelBuilder.Entity("InventoryApi.Models.StockLog", b =>
                 {
+                    b.HasOne("InventoryApi.Models.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("InventoryApi.Models.GoodsReceipt", "GoodsReceipt")
                         .WithMany()
                         .HasForeignKey("GoodsReceiptId")

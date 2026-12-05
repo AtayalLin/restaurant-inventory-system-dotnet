@@ -35,6 +35,12 @@ public class ReportsController(ReportService reports) : ControllerBase
     public Task<IActionResult> Consumption([FromQuery] ReportPeriodQuery query) =>
         RunAsync(query, async storeId => Ok(await reports.ConsumptionAsync(storeId, query.From!.Value, query.To!.Value)));
 
+    // GET /api/reports/waste?from=&to=&storeId=：損耗報表（PR 2-10），有金額，限老闆與店長
+    [HttpGet("waste")]
+    [Authorize(Roles = Roles.OwnerOrManager)]
+    public Task<IActionResult> Waste([FromQuery] ReportPeriodQuery query) =>
+        RunAsync(query, async storeId => Ok(await reports.WasteAsync(storeId, query.From!.Value, query.To!.Value)));
+
     // GET /api/reports/low-stock?storeId=：所有角色（員工也看得到）。
     // 角色限制寫在各個方法上，而不是類別上：方法上的 [Authorize] 不會取代類別上的角色限制，兩者是「都要符合」
     [HttpGet("low-stock")]
