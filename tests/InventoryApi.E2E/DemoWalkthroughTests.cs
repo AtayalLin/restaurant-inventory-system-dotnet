@@ -73,10 +73,10 @@ public class DemoWalkthroughTests(ApiServerFixture server, ITestOutputHelper out
         await StepAsync("這是 API 示範：老闆、店長、店員登入後看到的畫面都不同。畫面依登入時後端回傳的「權限清單」決定，下方列出每一次 API 呼叫", 4000);
 
         // ---------- 1. 店員：現場作業畫面 ----------
-        await StepAsync("步驟 1：店員登入 → 橘色的「現場作業」畫面：大大的出餐按鈕、收貨、該補貨的食材。權限只有 6 項，看不到任何金額");
+        await StepAsync("步驟 1：店員登入 → 橘色的「現場作業」畫面：大大的出餐按鈕、收貨、該補貨的食材。權限只有 7 項，看不到任何金額");
         await LoginAsync("staff1");
         await Expect(_page.Locator("body")).ToHaveClassAsync("role-staff");
-        await Expect(_page.Locator("#perms")).ToContainTextAsync("權限 6 項");
+        await Expect(_page.Locator("#perms")).ToContainTextAsync("權限 7 項");
         await Expect(_page.Locator("#sec-serve")).ToBeVisibleAsync();
         await Expect(_page.Locator("#sec-report")).ToBeHiddenAsync();
         await Expect(_page.Locator("#sec-overview")).ToBeHiddenAsync();
@@ -96,17 +96,27 @@ public class DemoWalkthroughTests(ApiServerFixture server, ITestOutputHelper out
         await Expect(Stock("高麗菜")).ToContainTextAsync("4700");
         await PauseAsync(2500);
 
+        await StepAsync("步驟 4：店員發現 200g 高麗菜放太久爛掉了，登記損耗（原因只能從固定清單選，沒有「其他」），庫存跟著扣掉");
+        await SelectAsync("#wasteIngredient", "高麗菜");
+        await TypeAsync("#wasteQty", "200");
+        await SelectAsync("#wasteReason", "過期腐壞");
+        await TypeAsync("#wasteNote", "冷藏太久");
+        await ClickAsync("#logWaste");
+        await Expect(_page.Locator("#wasteList")).ToContainTextAsync("過期腐壞（冷藏太久）");
+        await Expect(Stock("高麗菜")).ToContainTextAsync("4500");
+        await StepAsync("高麗菜 4700 − 200 = 4500。月底差異報表會把「已登記的損耗」和「無法解釋的差異」分開", 2500);
+
         // ---------- 2. 店長：門市管理畫面 ----------
-        await StepAsync("步驟 4：店長登入 → 綠色的「門市管理」畫面：看得到單價與建議叫貨量，可以叫貨、收貨、看報表。權限 17 項：不能定單價、改總部商品、核准超出規則的單、改核准規則與系統設定");
+        await StepAsync("步驟 5：店長登入 → 綠色的「門市管理」畫面：看得到單價與建議叫貨量，可以叫貨、收貨、看報表。權限 18 項：不能定單價、改總部商品、核准超出規則的單、改核准規則與系統設定");
         await LoginAsync("manager1");
         await Expect(_page.Locator("body")).ToHaveClassAsync("role-manager");
-        await Expect(_page.Locator("#perms")).ToContainTextAsync("權限 17 項");
+        await Expect(_page.Locator("#perms")).ToContainTextAsync("權限 18 項");
         await Expect(_page.Locator("#sec-po-create")).ToBeVisibleAsync();
         await Expect(_page.Locator("#stockHead")).ToContainTextAsync("單價");
         await Expect(_page.Locator("#sec-overview")).ToBeHiddenAsync();
         await PauseAsync(2500);
 
-        await StepAsync("步驟 5：店長叫 3000g 高麗菜。總店沒有設定核准規則，所以要老闆核准：店長的核准按鈕是停用的");
+        await StepAsync("步驟 6：店長叫 3000g 高麗菜。總店沒有設定核准規則，所以要老闆核准：店長的核准按鈕是停用的");
         await SelectAsync("#poIngredient", "高麗菜");
         await TypeAsync("#poQty", "3000");
         await ClickAsync("#createPo");
@@ -118,10 +128,10 @@ public class DemoWalkthroughTests(ApiServerFixture server, ITestOutputHelper out
         await PauseAsync(2500);
 
         // ---------- 3. 老闆：總部視角 ----------
-        await StepAsync("步驟 6：老闆登入 → 深藍色的「總部視角」：重點數字、各門市營業額長條圖、近 7 天趨勢，待核准的單用黃色標出來。權限 22 項");
+        await StepAsync("步驟 7：老闆登入 → 深藍色的「總部視角」：重點數字、各門市營業額長條圖、近 7 天趨勢，待核准的單用黃色標出來。權限 23 項");
         await LoginAsync("boss");
         await Expect(_page.Locator("body")).ToHaveClassAsync("role-owner");
-        await Expect(_page.Locator("#perms")).ToContainTextAsync("權限 22 項");
+        await Expect(_page.Locator("#perms")).ToContainTextAsync("權限 23 項");
         await Expect(_page.Locator("#sec-overview")).ToBeVisibleAsync();
         await Expect(_page.Locator("#kpiSales")).ToHaveTextAsync("240");          // 數字從 0 跑到 240
         await Expect(_page.Locator("#kpiPending")).ToHaveTextAsync("1");
@@ -130,6 +140,8 @@ public class DemoWalkthroughTests(ApiServerFixture server, ITestOutputHelper out
         await Expect(_page.Locator("#kpiCostSub")).ToContainTextAsync("目標 30%");             // 正餐的建議值
         await Expect(_page.Locator("#kpiCostCard")).ToHaveClassAsync("kpi attention");      // 36.9% 超過目標
         await Expect(_page.Locator("#overview")).ToContainTextAsync("240");      // 表格檢視（圖表的文字版）
+        await Expect(_page.Locator("#kpiWaste")).ToHaveTextAsync("10");          // 200g × 0.05
+        await Expect(_page.Locator("#kpiWasteSub")).ToContainTextAsync("占營業額 4.2%");
         await Expect(_page.Locator("#sec-serve")).ToBeHiddenAsync();   // 總部的首頁不放出餐
         await PauseAsync(2500);
 
@@ -141,7 +153,7 @@ public class DemoWalkthroughTests(ApiServerFixture server, ITestOutputHelper out
         await Expect(_page.Locator("#tooltip")).ToContainTextAsync("營業額 240 元");
         await PauseAsync(1800);
 
-        await StepAsync($"步驟 7：老闆在待核准清單核准叫貨單 #{orderId}");
+        await StepAsync($"步驟 8：老闆在待核准清單核准叫貨單 #{orderId}");
         await ClickAsync($"#pending tr[data-id=\"{orderId}\"] button.approve");
         await Expect(_page.Locator("#order")).ToContainTextAsync("已核准");
         await Expect(_page.Locator("#kpiPending")).ToHaveTextAsync("0");          // 處理完，黃色標示消失
@@ -149,7 +161,7 @@ public class DemoWalkthroughTests(ApiServerFixture server, ITestOutputHelper out
         await PauseAsync(2000);
 
         // ---------- 4. 店員收貨 ----------
-        await StepAsync("步驟 8：貨到了。店員在「收貨入庫」選擇這張單：實收 1800g，200g 菜葉爛掉拒收（拒收不入庫）");
+        await StepAsync("步驟 9：貨到了。店員在「收貨入庫」選擇這張單：實收 1800g，200g 菜葉爛掉拒收（拒收不入庫）");
         await LoginAsync("staff1");
         await ClickAsync($"#receivable button.pick[data-id=\"{orderId}\"]");
         await TypeAsync("#accepted", "1800");
@@ -158,30 +170,34 @@ public class DemoWalkthroughTests(ApiServerFixture server, ITestOutputHelper out
         await ClickAsync("#receive");
         await Expect(_page.Locator("#receiveOrder")).ToBeVisibleAsync();         // 店員畫面上看得到的狀態（目前的叫貨單區塊不在店員的首頁）
         await Expect(_page.Locator("#receiveOrder")).ToContainTextAsync("部分到貨");
-        await Expect(Stock("高麗菜")).ToContainTextAsync("6500");
-        await StepAsync("高麗菜 4700 + 1800 = 6500；叫貨單變成「部分到貨」", 2200);
+        await Expect(Stock("高麗菜")).ToContainTextAsync("6300");
+        await StepAsync("高麗菜 4500 + 1800 = 6300；叫貨單變成「部分到貨」", 2200);
 
-        await StepAsync("步驟 9：模擬網路慢、連按兩次收貨：用剛才的版本號再送一次 → 409，庫存不會再加");
+        await StepAsync("步驟 10：模擬網路慢、連按兩次收貨：用剛才的版本號再送一次 → 409，庫存不會再加");
         await ClickAsync("#replay");
         await Expect(_page.Locator("#message")).ToContainTextAsync("409");
-        await Expect(Stock("高麗菜")).ToContainTextAsync("6500");
+        await Expect(Stock("高麗菜")).ToContainTextAsync("6300");
         await PauseAsync(2500);
 
         // ---------- 5. 店長結案、看報表 ----------
-        await StepAsync("步驟 10：供應商說剩下的 1200g 不補了，店長短收結案");
+        await StepAsync("步驟 11：供應商說剩下的 1200g 不補了，店長短收結案");
         await LoginAsync("manager1");
         await TypeAsync("#closeReason", "供應商缺貨，剩下的不補");
         await ClickAsync("#closePo");
         await Expect(_page.Locator("#order")).ToContainTextAsync("短收結案");
 
-        await StepAsync("步驟 11：店長看今天的營運快報：2 份、營業額 240 元、進貨 1800g × 0.05 = 90 元（拒收的不算）");
+        await StepAsync("步驟 12：店長看今天的營運快報（營業額 240 元、進貨 1800g × 0.05 = 90 元，拒收的不算），再看損耗報表：過期腐壞 10 元，占營業額 4.2%");
         await ClickAsync("#report");
         await Expect(_page.Locator("#reportTable")).ToContainTextAsync("240");
         await Expect(_page.Locator("#reportTable")).ToContainTextAsync("90");
+        await PauseAsync(2000);
+        await ClickAsync("#wasteReport");
+        await Expect(_page.Locator("#wasteSummary")).ToContainTextAsync("損耗合計 10");
+        await Expect(_page.Locator("#wasteReportTable")).ToContainTextAsync("過期腐壞");
         await PauseAsync(3000);
 
         // ---------- 6. 隱藏按鈕不等於權限檢查 ----------
-        await StepAsync("步驟 12：店員的畫面沒有報表。但隱藏按鈕只是讓畫面好用，真正的權限檢查在後端：店員直接呼叫報表 API 一樣是 403");
+        await StepAsync("步驟 13：店員的畫面沒有報表。但隱藏按鈕只是讓畫面好用，真正的權限檢查在後端：店員直接呼叫報表 API 一樣是 403");
         await LoginAsync("staff1");
         await Expect(_page.Locator("#sec-report")).ToBeHiddenAsync();
         await PauseAsync(1500);
@@ -192,7 +208,7 @@ public class DemoWalkthroughTests(ApiServerFixture server, ITestOutputHelper out
         await PauseAsync(3000);
 
         // ---------- 7. 餐廳規模與業態（PR 2-9） ----------
-        await StepAsync("步驟 13：老闆把餐廳設定改成「大型連鎖・速食」：總部不再自己叫貨與收貨（權限 22 → 20 項），食材成本率目標變成速食的 29%");
+        await StepAsync("步驟 14：老闆把餐廳設定改成「大型連鎖・速食」：總部不再自己叫貨、收貨與登記損耗（權限 23 → 20 項），食材成本率目標變成速食的 29%");
         await LoginAsync("boss");
         await Expect(_page.Locator("#settingsNow")).ToContainTextAsync("單店・正餐");
         await SelectAsync("#presetScale", "大型連鎖");

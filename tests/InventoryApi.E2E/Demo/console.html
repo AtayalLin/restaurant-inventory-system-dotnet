@@ -63,7 +63,7 @@
   /* ===== 老闆的總覽儀表板：重點數字＋圖表 ===== */
   :root { --mark:#2370cd; --warn:#fbb315; }   /* 資料圖形用的藍（已用 dataviz 驗證工具檢查亮度、彩度、對比）；警示黃只用於狀態 */
   #sec-overview { grid-column: 1 / -1; }
-  .kpis { display:grid; grid-template-columns: repeat(5, 1fr); gap:10px; margin-bottom:10px; }
+  .kpis { display:grid; grid-template-columns: repeat(6, 1fr); gap:10px; margin-bottom:10px; }
   .kpi { background:#fff; border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
   .kpi .label { font-size:13px; color:var(--muted); }
   .kpi .value { font-size:28px; font-weight:bold; line-height:1.2; font-variant-numeric: tabular-nums; }
@@ -117,6 +117,7 @@
       <div class="kpi" id="kpiCostCard"><div class="label">食材成本率</div><span class="value" id="kpiCost">—</span><span class="unit">%</span><div class="sub" id="kpiCostSub">食材成本 ÷ 營業額</div></div>
       <div class="kpi"><div class="label">進貨金額</div><span class="value" id="kpiPurchase">—</span><span class="unit">元</span><div class="sub">只算實收</div></div>
       <div class="kpi"><div class="label">庫存價值</div><span class="value" id="kpiValuation">—</span><span class="unit">元</span><div class="sub">庫存 × 單價</div></div>
+      <div class="kpi"><div class="label">損耗</div><span class="value" id="kpiWaste">—</span><span class="unit">元</span><div class="sub" id="kpiWasteSub">登記的已知損失</div></div>
       <div class="kpi" id="kpiPendingCard"><div class="label">待核准叫貨單</div><span class="value" id="kpiPending">—</span><span class="unit">張</span><div class="sub" id="kpiPendingSub"></div></div>
     </div>
     <div class="charts">
@@ -151,6 +152,22 @@
     <label for="product">商品</label><select id="product"></select>
     <label for="serveQty">份數</label><input id="serveQty" type="number" value="1">
     <button id="serve">出餐</button>
+  </section>
+
+  <section id="sec-waste" data-perm="waste.log">
+    <h2>登記損耗</h2>
+    <div class="row">
+      <div><label for="wasteIngredient">食材</label><select id="wasteIngredient"></select></div>
+      <div><label for="wasteQty">數量</label><input id="wasteQty" type="number"></div>
+    </div>
+    <label for="wasteReason">原因</label>
+    <select id="wasteReason">
+      <option value="Expired">過期腐壞</option><option value="Dropped">掉落污染</option><option value="PrepError">做錯重做</option>
+      <option value="OverPrep">備料過量</option><option value="StaffMeal">員工餐</option><option value="Comp">招待</option><option value="Donation">捐贈</option>
+    </select>
+    <label for="wasteNote">備註（選填）</label><input id="wasteNote">
+    <button id="logWaste">登記損耗</button>
+    <table style="margin-top:6px"><thead><tr><th>今天</th><th>數量</th><th>原因</th><th>登記者</th></tr></thead><tbody id="wasteList"></tbody></table>
   </section>
 
   <section id="sec-lowstock" data-perm="reports.lowStock">
@@ -204,6 +221,13 @@
   </section>
 
   <div id="tooltip"></div>
+  <section id="sec-waste-report" data-perm="reports.operations">
+    <h2>損耗報表（今天）</h2>
+    <button id="wasteReport">查詢損耗</button>
+    <div id="wasteSummary" style="margin-top:6px;font-size:14px"></div>
+    <table id="wasteReportTable"></table>
+  </section>
+
   <section id="sec-log"><h2>API 呼叫紀錄（方法 路徑 → 狀態碼）</h2></section>
 </main>
 
@@ -220,14 +244,14 @@
   // 角色只決定「首頁擺哪些區塊、順序、配色」；區塊能不能出現由權限決定（見 applyLayout）
   const LAYOUTS = {
     Owner:   { view: '總部視角・全部門市', sections: ['sec-overview', 'sec-pending', 'sec-settings', 'sec-order', 'sec-stock'] },
-    Manager: { view: '門市管理', sections: ['sec-stock', 'sec-po-create', 'sec-order', 'sec-pending', 'sec-receive', 'sec-report'] },
-    Staff:   { view: '現場作業', sections: ['sec-serve', 'sec-receive', 'sec-lowstock', 'sec-stock'] },
+    Manager: { view: '門市管理', sections: ['sec-stock', 'sec-po-create', 'sec-order', 'sec-pending', 'sec-receive', 'sec-waste', 'sec-report', 'sec-waste-report'] },
+    Staff:   { view: '現場作業', sections: ['sec-serve', 'sec-waste', 'sec-receive', 'sec-lowstock', 'sec-stock'] },
   };
   const PERM_LABELS = {
     'serve': '出餐', 'ingredients.view': '看食材', 'ingredients.manage': '管理食材', 'ingredients.manageHeadquarters': '總部食材與單價',
     'costs.view': '看金額', 'products.view': '看商品', 'products.manage': '管理商品', 'products.manageHeadquarters': '總部商品', 'purchaseOrders.view': '看叫貨單',
     'purchaseOrders.create': '叫貨', 'purchaseOrders.approve': '核准', 'purchaseOrders.approveOwnerLevel': '核准超出規則的單', 'purchaseOrders.cancel': '取消叫貨',
-    'purchaseOrders.close': '結案', 'receipts.create': '收貨', 'stockLevels.manage': '庫存標準量',
+    'purchaseOrders.close': '結案', 'receipts.create': '收貨', 'waste.log': '登記損耗', 'stockLevels.manage': '庫存標準量',
     'approvalPolicies.view': '看核准規則', 'approvalPolicies.manage': '定核准規則', 'settings.manage': '系統設定',
     'reports.lowStock': '低庫存清單', 'reports.operations': '營運報表', 'reports.chain': '總部報表',
   };
@@ -271,7 +295,7 @@
   }
 
   async function loadStock() {
-    if (!shown('sec-stock') && !shown('sec-po-create')) return;
+    if (!shown('sec-stock') && !shown('sec-po-create') && !shown('sec-waste')) return;
     const { status, data } = await api('GET', '/api/ingredients');
     if (status !== 200) return;
     const rows = me.storeId ? data : data.filter(i => i.storeId === 1);   // 老闆看全部門市，示範只列總店
@@ -284,7 +308,8 @@
       `<td>${i.safetyStock}</td>` + (showCost ? `<td>${i.unitCost}</td>` : '') +
       (showSuggest ? `<td>${i.suggestedOrderQty ?? '（未設定）'}</td>` : '') + '</tr>').join('');
     flash($('stock'));
-    $('poIngredient').innerHTML = rows.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('');
+    const options = rows.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('');
+    $('poIngredient').innerHTML = options; $('wasteIngredient').innerHTML = options;
   }
 
   async function loadProducts() {
@@ -378,6 +403,11 @@
       $('overview').innerHTML = rows.map(s =>
         `<tr><td>${esc(s.storeName)}</td><td>${s.servings}</td><td>${s.sales}</td>` +
         `<td>${s.foodCostPercent == null ? '-' : s.foodCostPercent + '%'}</td><td>${s.purchaseAmount}</td></tr>`).join('');
+    }
+    const wasteReport = await api('GET', `/api/reports/waste?from=${today}&to=${today}`);
+    if (wasteReport.status === 200) {
+      countUp($('kpiWaste'), wasteReport.data.totalCost);
+      $('kpiWasteSub').textContent = wasteReport.data.wastePercentOfSales == null ? '登記的已知損失' : `占營業額 ${wasteReport.data.wastePercentOfSales}%`;
     }
     const valuation = await api('GET', '/api/reports/inventory-valuation');
     if (valuation.status === 200) countUp($('kpiValuation'), valuation.data.totalValue);
@@ -482,8 +512,20 @@
     $('presetScale').value = data.scale; $('presetType').value = data.businessType;
   }
 
+  /** 今天登記的損耗（員工也看得到，但沒有金額） */
+  async function loadWasteList() {
+    if (!shown('sec-waste')) return;
+    const { status, data } = await api('GET', `/api/waste?from=${today}&to=${today}`);
+    if (status !== 200) return;
+    $('wasteList').innerHTML = data.items.map(e =>
+      `<tr><td>${esc(e.ingredientName)}</td><td>${e.quantity}${esc(e.unit)}</td><td>${esc(e.reasonText)}${e.note ? '（' + esc(e.note) + '）' : ''}</td><td>${esc(e.createdBy)}</td></tr>`)
+      .join('') || '<tr><td colspan="4">今天還沒有損耗</td></tr>';
+    flash($('wasteList'));
+  }
+
   async function loadAll() {
     await loadSettings();
+    await loadWasteList();
     await loadStock(); await loadProducts(); await loadOverview(); await loadPending(); await loadReceivable(); await loadLowStock();
   }
 
@@ -558,6 +600,52 @@
   $('closePo').onclick = async () => {
     const { status, data } = await api('POST', `/api/purchase-orders/${order.id}/close`, { reason: $('closeReason').value });
     if (status === 200) { order = data; showOrder(); message('已短收結案', true); } else message(`失敗（${status}）：${data.title}`, false);
+  };
+
+  /**
+   * 產生請求編號（UUID v4）。crypto.randomUUID() 只能在 HTTPS 或 localhost 使用，
+   * 示範頁面載入在 http://demo.local，所以用任何來源都能用的 crypto.getRandomValues 自己組
+   */
+  function newRequestId() {
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;   // 版本 4、RFC 4122 變體
+    const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+
+  // 這一次登記的請求編號：失敗（例如網路逾時）後重按，沿用同一個編號，伺服器其實已經寫入時只會回傳第一次的結果；
+  // 成功後才換新的編號給下一筆登記
+  let wasteRequestId = newRequestId();
+  $('logWaste').onclick = async () => {
+    const button = $('logWaste'); button.disabled = true;   // 送出期間停用按鈕，避免連點兩下
+    try {
+      const { status, data } = await api('POST', '/api/waste', { requestId: wasteRequestId, lines: [{
+        ingredientId: Number($('wasteIngredient').value), quantity: Number($('wasteQty').value),
+        reason: $('wasteReason').value, note: $('wasteNote').value || null }] });
+      if (status === 201) {
+        wasteRequestId = newRequestId();
+        message(`已登記損耗：${data.map(e => `${e.ingredientName} ${e.quantity}${e.unit}（${e.reasonText}）`).join('、')}`, true);
+      } else {
+        // 內容錯誤（400）或內容和這個編號第一次的內容不同（422）：使用者會修改內容再送，換新的編號
+        if (status === 400 || status === 422) wasteRequestId = newRequestId();
+        message(`登記失敗（${status}）：${data?.title ?? ''}`, false);
+      }
+      await loadStock(); await loadWasteList(); await loadLowStock();
+    } catch (e) {
+      message('連線失敗，請再按一次「登記損耗」（不會重複扣庫存）', false);
+    } finally {
+      button.disabled = false;
+    }
+  };
+
+  $('wasteReport').onclick = async () => {
+    const { status, data } = await api('GET', `/api/reports/waste?from=${today}&to=${today}`);
+    if (status !== 200) { $('wasteSummary').textContent = `${status}：${data?.title ?? '沒有權限'}`; return; }
+    $('wasteSummary').innerHTML = `損耗合計 <b>${data.totalCost}</b> 元` +
+      (data.wastePercentOfSales == null ? '' : `，占營業額 <b>${data.wastePercentOfSales}%</b>`);
+    $('wasteReportTable').innerHTML = '<tr><th>原因</th><th>筆數</th><th>金額</th><th>占比</th></tr>' +
+      data.byReason.map(r => `<tr><td>${esc(r.reasonText)}</td><td>${r.entries}</td><td>${r.cost}</td><td>${r.sharePercent == null ? '-' : r.sharePercent + '%'}</td></tr>`).join('');
+    flash($('wasteReportTable'));
   };
 
   $('report').onclick = async () => {
