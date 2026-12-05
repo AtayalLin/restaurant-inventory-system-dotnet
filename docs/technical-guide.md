@@ -5,7 +5,7 @@
 > 2. 每個問題是怎麼被發現、怎麼被證明「真的解決了」？
 > 3. 憑什麼說功能是完整、正確的？
 >
-> **最後更新**：2026-12-05（階段 2 全部完成：PR 2-1～2-7）
+> **最後更新**：2026-12-05（階段 2 全部完成：PR 2-1～2-8）
 > **相關文件**：[README](../README.md)（功能與快速開始）、[本地測試流程](local-testing.md)（密碼產生、設定、畫面示範）、[階段 2 設計文件](phase2-purchasing-design.md)（業務規則與設計決策）、[核心檢查清單](review-checklist.md)、[各 PR 說明](pull-requests/)
 
 ---
@@ -27,10 +27,10 @@
 | 指標 | 數字 | 說明 |
 |---|---|---|
 | API | 43 支 | 10 個 Controller，全部預設要登入（見 [11. 完整 API 清單](#11-完整-api-清單)） |
-| 自動測試 | **264 個**，全部通過 | 單元 67、整合 188、Playwright 端對端 9 |
+| 自動測試 | **399 個**，全部通過 | 單元 67、整合 323、Playwright 端對端 9（另有 1 個畫面示範，預設略過） |
 | 競態條件測試 | 20 個＋6 個真正同時送出的併發測試 | 「兩個人同時按下按鈕」的情況都有測試 |
-| 突變測試 | 16 次 | 刻意把程式改壞，確認測試會失敗（見 [8.2](#82-突變測試證明測試真的有在檢查)） |
-| Code Review | 9 個 PR、38 輪，修正 141 個問題 | 每個 PR review 到沒有重要問題才合併 |
+| 突變測試 | 22 次 | 刻意把程式改壞，確認測試會失敗（見 [8.2](#82-突變測試證明測試真的有在檢查)） |
+| Code Review | 10 個 PR、41 輪，修正 157 個問題 | 每個 PR review 到沒有重要問題才合併 |
 | 效能 | 單一門市報表讀取 9,539 → 40 頁 | 用 110 萬筆出餐紀錄實測（見 [6.4](#64-索引用實測決定)） |
 | 建置 | 0 個警告 | — |
 
@@ -119,6 +119,7 @@ SQL Server
 | [Program.cs](../src/InventoryApi/Program.cs) | 註冊服務、設定 JWT 驗證與中介軟體順序 | **預設全部 API 都要登入**（`FallbackPolicy`）：之後新增的 Controller 忘了加 `[Authorize]` 也不會意外公開；JWT 金鑰太短時**啟動就失敗**（`ValidateOnStart`），不會等到有人登入才出錯；過期容許誤差從 5 分鐘縮到 30 秒 | `AuthorizationTests`：未帶 Token、偽造 Token、過期 Token 都回 401 |
 | [Auth/TokenService.cs](../src/InventoryApi/Auth/TokenService.cs) | 登入成功後簽發 JWT | 店長與員工的門市寫進 Token，之後每個請求以 Token 為準 | `正確帳密_回傳Token_且Token可取得身分資訊` |
 | [Auth/CurrentUserExtensions.cs](../src/InventoryApi/Auth/CurrentUserExtensions.cs) | 從 Token 取出門市範圍、使用者 Id、能不能看成本 | 門市一律從 Token 讀；非老闆卻沒有門市的異常 Token **直接失敗**，不會被當成「不限門市」放行（寧可失敗，不要權限擴大）；看成本採白名單，之後新增的角色預設看不到 | `店長新增食材時偽造storeId_仍寫入自己的門市`、`員工看不到食材單價_店長看得到` |
+| [Auth/Permissions.cs](../src/InventoryApi/Auth/Permissions.cs) | 依角色與系統設定算出權限清單（22 項），登入與 `/me` 回傳給前端（PR 2-8） | 前端不用自己寫「老闆可以、店長不行」，角色規則只有後端一份；權限分到「哪一類資料」，清單說可以的操作 API 一定允許 | `PermissionTests`：每一項權限 × 三種身分 × 設定開／關，132 個探測實際呼叫 API |
 | [Auth/Roles.cs](../src/InventoryApi/Auth/Roles.cs)、[AppClaims.cs](../src/InventoryApi/Auth/AppClaims.cs)、[JwtOptions.cs](../src/InventoryApi/Auth/JwtOptions.cs) | 角色、Claim 名稱、JWT 設定的常數 | 避免在各處手打字串打錯；金鑰至少 32 字元 | 編譯期檢查 |
 | [Controllers/AuthController.cs](../src/InventoryApi/Controllers/AuthController.cs) | 登入、查詢目前身分 | **帳號不存在時仍執行一次雜湊比對**，兩種失敗回相同訊息：攻擊者無法從訊息或回應時間判斷哪些帳號存在 | `密碼錯誤與帳號不存在_回傳相同的401訊息_不洩漏帳號是否存在` |
 
@@ -313,6 +314,20 @@ SQL Server
 
 見 [6.4 索引：用實測決定](#64-索引用實測決定)。
 
+### 5.12 權限清單與依身分不同的畫面（PR 2-8）
+
+**業務問題**：老闆、店長、店員登入後的畫面要一眼就分得出來，而且只顯示這個人能用的功能。
+
+| 風險 | 解法 | 證明 |
+|---|---|---|
+| 前端自己寫「老闆可以、店長不行」，後端改了前端忘記改 | 後端計算權限清單（[Permissions.cs](../src/InventoryApi/Auth/Permissions.cs)），登入與 `/me` 回傳；前端只問「有沒有這項權限」 | `登入與me都回傳權限清單_老闆店長員工各不相同` |
+| 清單說可以、API 卻回 403（按了才失敗的按鈕） | 權限分到「哪一類資料」：總部的食材與商品、超出規則的叫貨單各一項 | `權限清單與API實際的權限一致`（132 個探測） |
+| 老闆關閉「老闆可以建單」後，畫面還顯示叫貨與收貨 | `/me` 依目前的設定計算；頁面重新取得焦點時重新查詢 | `關閉老闆可以建單後_老闆的權限清單沒有建單與收貨_重新查詢me就會更新` |
+| 以為「藏起按鈕」就安全 | 每支 API 原本的檢查都保留 | 畫面示範最後一步：店員直接呼叫報表 API 得到 403 |
+| 名稱裡藏著程式碼，在老闆的畫面上執行（XSS） | 操作台把後端回傳的文字一律跳脫後才放進畫面 | Code Review 第 2 輪發現並修正 |
+
+**三種畫面**（[操作台](../tests/InventoryApi.E2E/Demo/console.html)）：老闆是深藍色的總部儀表板（今日營業額、食材成本率、進貨金額、庫存價值、待核准張數的數字卡；各門市營業額長條圖；近 7 天營業額趨勢線）；店長是綠色的門市管理（庫存與建議叫貨量、叫貨、核准規則內的單、收貨、快報）；店員是橘色的現場作業（大大的出餐按鈕、收貨、該補貨的食材，沒有任何金額）。能不能顯示只看權限，首頁的排列與配色看角色。
+
 ---
 
 ## 6. 資料庫設計：資料庫是最後一道防線
@@ -373,7 +388,7 @@ SQL Server
 |---|---:|---|---|
 | **單元測試** | 67 | 直接呼叫純邏輯，不需要資料庫，毫秒級 | 狀態機每一條轉換、核准判斷、建議叫貨量、台灣時間換算 |
 | **整合測試（Service）** | 12 | 直接呼叫 Service，連真正的 SQL Server | 出餐交易、門市鎖、需要控制時間的情境、EF Core 與 Dapper 的一致性 |
-| **整合測試（HTTP）** | 176 | `WebApplicationFactory` 在記憶體中啟動整個 API，送出真實 HTTP 請求 | 權限、狀態碼、驗證、交易、競態 |
+| **整合測試（HTTP）** | 311 | `WebApplicationFactory` 在記憶體中啟動整個 API，送出真實 HTTP 請求 | 權限、狀態碼、驗證、交易、競態 |
 | **端對端測試** | 9 | 把 API 當成**獨立程式**啟動（真實埠號、環境變數設定），用 Playwright 呼叫 | 部署起來的程式能把業務流程走完 |
 
 **為什麼整合測試連真正的 SQL Server，而不是記憶體資料庫**：記憶體資料庫沒有交易隔離、rowversion、CHECK 約束、`sp_getapplock`。這個專案最重要的正確性（併發、約束）都依賴這些功能，用假的資料庫測不出來。
@@ -382,6 +397,7 @@ SQL Server
 
 | 測試檔 | 數量 | 證明的事 |
 |---|---:|---|
+| [PermissionTests](../tests/InventoryApi.Tests/PermissionTests.cs) | 135 | 權限清單：三種身分各不相同、跟著系統設定更新；**清單與 API 實際的權限一致**（22 項 × 3 種身分 × 設定開／關） |
 | [PurchaseOrderStateTests](../tests/InventoryApi.Tests/PurchaseOrderStateTests.cs) | 36 | 叫貨單狀態機：每一條合法轉換成功、每一條不合法轉換被拒絕；收貨後的狀態計算 |
 | [PurchaseOrderTests](../tests/InventoryApi.Tests/PurchaseOrderTests.cs) | 26 | 叫貨單 API：建立、修改、核准、取消、最低訂購量、版本號、筆數上限、員工看不到金額 |
 | [ProductManagementTests](../tests/InventoryApi.Tests/ProductManagementTests.cs) | 24 | 總部商品與店限定商品的權限分工、配方驗證、樂觀鎖、單價只能老闆設定 |
@@ -400,7 +416,7 @@ SQL Server
 | [PurchaseOrderServiceTests](../tests/InventoryApi.Tests/PurchaseOrderServiceTests.cs) | 2 | 需要固定時間才能重現的情況 |
 | [ReportEngineConsistencyTests](../tests/InventoryApi.Tests/ReportEngineConsistencyTests.cs) | 2 | EF Core 與 Dapper 結果完全相同；Dapper 沿用 EF Core 的交易 |
 | [BusinessFlowTests](../tests/InventoryApi.E2E/BusinessFlowTests.cs)（E2E） | 9 | 9 個真實業務情境：單店老闆直接叫貨、連鎖店長規則內核准、尾牙備貨、分批收貨與拒收、報表與權限等 |
-| [DemoWalkthroughTests](../tests/InventoryApi.E2E/DemoWalkthroughTests.cs)（畫面示範） | 1（預設略過） | 開啟看得見的瀏覽器，滑鼠游標一步步走完出餐、叫貨、核准、收貨、結案、報表 12 個步驟，每一步都有斷言；設定 `E2E_DEMO=1` 才執行（[本地測試流程第 5 節](local-testing.md#5-畫面示範用-playwright-看完整業務流程)） |
+| [DemoWalkthroughTests](../tests/InventoryApi.E2E/DemoWalkthroughTests.cs)（畫面示範） | 1（預設略過） | 開啟看得見的瀏覽器，三種身分輪流登入（畫面配色、區塊、權限都不同），滑鼠游標一步步走完出餐、叫貨、核准、收貨、結案、報表 12 個步驟，每一步都有斷言；設定 `E2E_DEMO=1` 才執行（[本地測試流程第 5 節](local-testing.md#5-畫面示範用-playwright-看完整業務流程)） |
 
 ### 7.3 讓「很難發生的情況」每次都發生
 
@@ -445,11 +461,12 @@ SQL Server
 | 收貨（分批、拒收、容差、結案） | `GoodsReceiptTests`（21） |
 | 報表數字與切日 | `ReportTests`（15）、`ChainReportTests`（12） |
 | 之後改價、改規則不影響過去 | 6 個快照測試（見 [6.2](#62-之後會變的值當下就記下來快照)） |
+| 依身分顯示畫面：權限清單與 API 一致 | `PermissionTests`（135）、畫面示範（三種身分的配色、區塊、權限數量） |
 | 完整業務流程 | E2E 9 個情境 |
 
 ### 8.2 突變測試：證明測試真的有在檢查
 
-刻意把程式改壞，對應的測試都必須失敗。下表是各 PR 做過的 16 次突變測試，**每一次測試都失敗了**（代表測試有效）；最後一列是反方向的確認：
+刻意把程式改壞，對應的測試都必須失敗。下表是各 PR 做過的 22 次突變測試，**每一次測試都失敗了**（代表測試有效）；最後一列是反方向的確認：
 
 | PR | 破壞的程式 | 失敗的測試 |
 |---|---|---|
@@ -462,7 +479,8 @@ SQL Server
 | 2-5 | 台灣時間的 +8 小時改成 0 | `每日營運快報_依台灣時間切日` |
 | 2-5b | 拿掉核准者角色條件；7 天邊界改成包含第 7 天；拿掉前後多查 7 天 | 拆單標記的 3 個測試 |
 | 2-6 | Dapper 的時區、拒收、門市條件各改壞一次 | 一致性測試 |
-| 2-7（反向確認） | 把 EF Core 改成「每個 Id 一個參數」的模式 | 2200 項食材的測試**仍然通過**：確認 review 擔心的「超過 2100 個參數」在兩種模式下都不會發生 |
+| 2-8 | 店長多了「設定核准規則」；員工少了「收貨」；關閉設定後老闆仍保有收貨；店長也能核准超出規則的單；店長也能管理總部商品；拿掉收貨時對老闆的設定檢查 | `PermissionTests`（清單與 API 一致的探測） |
+| 2-7（反向確認，不計入次數） | 把 EF Core 改成「每個 Id 一個參數」的模式 | 2200 項食材的測試**仍然通過**：確認 review 擔心的「超過 2100 個參數」在兩種模式下都不會發生 |
 
 ### 8.3 Code Review 紀錄
 
@@ -477,13 +495,14 @@ SQL Server
 | [2-5b](pull-requests/2-5b-chain-reports.md) | 連鎖總部報表 | 4 | 15 |
 | [2-6](pull-requests/2-6-dapper-report.md) | Dapper 對照 | 3 | 11 |
 | [2-7](pull-requests/2-7-report-indexes.md) | 報表索引 | 3 | 11 |
-| **合計** | | **38** | **141** |
+| [2-8](pull-requests/2-8-role-based-ui.md) | 權限清單與依身分的畫面 | 3 | 16 |
+| **合計** | | **41** | **157** |
 
-反覆出現的問題整理成 [核心檢查清單](review-checklist.md)（A～F 六類、38 項），之後每個 PR 逐項檢查並附證據。
+反覆出現的問題整理成 [核心檢查清單](review-checklist.md)（A～F 六類、40 項），之後每個 PR 逐項檢查並附證據。
 
 ### 8.4 階段 2 收尾：全專案檢查（2026-12-05）
 
-合併到 main 之前，用核心檢查清單把**整個專案**（不只 PR 改到的程式）檢查一次：
+合併到 main 之前，用核心檢查清單把**整個專案**（不只 PR 改到的程式）檢查一次。以下是 PR 2-8 之前的檢查紀錄（當時 264 個測試）；PR 2-8 的檢查結果在它的 [PR 說明](pull-requests/2-8-role-based-ui.md)「核心檢查」一節：
 
 | 項目 | 結果 | 證據 |
 |---|---|---|
@@ -511,7 +530,7 @@ SQL Server
 | 保留的內容 | 位置 | 為什麼保留 |
 |---|---|---|
 | 示範帳號與示範資料（種子資料） | [AppDbContext.cs](../src/InventoryApi/Data/AppDbContext.cs) 的 `HasData` | 任何人 clone 下來套用遷移就有一樣的資料可以操作；帳號 `boss`、`manager1`、`staff1`、`manager2`（密碼 `Demo@1234`） |
-| 264 個自動測試與它們的測試資料 | `tests/` | 測試資料寫在測試程式裡（每個測試建立自己的門市），`dotnet test` 一鍵重跑 |
+| 399 個自動測試與它們的測試資料 | `tests/` | 測試資料寫在測試程式裡（每個測試建立自己的門市），`dotnet test` 一鍵重跑 |
 | 一致性測試的固定亂數種子 | [ReportEngineConsistencyTests.cs](../tests/InventoryApi.Tests/ReportEngineConsistencyTests.cs) | 大量隨機資料，但每次都一樣，失敗可以重現 |
 | 效能測試的資料產生腳本 | [benchmarks/report-indexes/01-seed.sql](../benchmarks/report-indexes/01-seed.sql) | 用固定公式產生 400 萬筆資料，約 1 分鐘，結果每次相同 |
 | **效能量測的原始結果** | [benchmarks/report-indexes/results](../benchmarks/report-indexes/results) | 加索引前後的讀取次數、執行計畫、寫入時間、索引大小。審查者不必重建 2.6 GB 的資料就能查證文件中的數字 |
@@ -535,7 +554,7 @@ SQL Server
 # 1. 啟動 SQL Server（需要 Docker）
 docker compose up -d
 
-# 2. 執行全部 264 個測試（整合測試與 E2E 會自動建立、刪除各自的資料庫）
+# 2. 執行全部 399 個測試（整合測試與 E2E 會自動建立、刪除各自的資料庫）
 dotnet test
 
 # 3. 確認模型與遷移一致
@@ -555,8 +574,8 @@ dotnet run --project src/InventoryApi
 
 | 方法與路徑 | 角色 | 用途 |
 |---|---|---|
-| `POST /api/auth/login` | 公開 | 登入，取得 JWT |
-| `GET /api/auth/me` | 全部 | 目前身分 |
+| `POST /api/auth/login` | 公開 | 登入，取得 JWT 與權限清單 |
+| `GET /api/auth/me` | 全部 | 目前身分與權限清單（依目前的系統設定計算） |
 | `GET /api/ingredients`、`GET /api/ingredients/{id}` | 全部 | 食材與建議叫貨量（員工看不到單價） |
 | `POST`、`PUT /api/ingredients/{id}`、`DELETE` | 老闆、店長 | 食材管理（單價、最低訂購量只有老闆能改） |
 | `POST /api/products/{id}/serve` | 全部 | 出餐扣庫存 |
@@ -603,6 +622,8 @@ dotnet run --project src/InventoryApi
 | **單元測試／整合測試／端對端測試** | 單元測試只測一段純邏輯；整合測試連真正的資料庫、送真實的 HTTP 請求；端對端測試把整個程式啟動起來，依實際使用情境走完流程 |
 | **先紅後綠（TDD）** | 先寫測試、確認它失敗（紅燈），再寫程式讓它通過（綠燈），證明測試確實能抓到問題 |
 | **突變測試** | 刻意把程式改壞，確認測試會失敗；改壞了測試還通過，代表測試沒有真的在檢查 |
+| **權限清單** | 後端告訴前端「這個人能做什麼」的清單（例如「核准」「看營運報表」）；前端依此決定顯示哪些按鈕。按鈕藏起來只是讓畫面好用，真正擋人的還是後端 |
+| **XSS（跨站腳本）** | 把使用者輸入的文字直接放進網頁，文字裡的程式碼就會在別人的瀏覽器執行（例如偷走 Token）；所以放進畫面前一律「跳脫」成純文字 |
 | **冒煙測試** | 啟動程式後快速走過主要功能，確認「基本上能用」 |
 | **ProblemDetails** | HTTP 錯誤回應的標準格式（RFC 9457），前端可以用同一套方式顯示錯誤 |
 | **UTC 與台灣時間** | UTC 是國際標準時間，台灣＝UTC＋8 小時；資料庫一律存 UTC，顯示與統計時才換成台灣時間 |

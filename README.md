@@ -7,7 +7,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
-![xUnit](https://img.shields.io/badge/tests-264%20passed%20(xUnit%20%2B%20Playwright)-success)
+![xUnit](https://img.shields.io/badge/tests-399%20passed%20(xUnit%20%2B%20Playwright)-success)
 
 > **技術說明**：每一段程式碼解決什麼問題、問題怎麼被發現與證明、憑什麼說功能完整，請見 **[docs/technical-guide.md](docs/technical-guide.md)**（技術主管、資深與初階工程師各有建議的閱讀路線）。
 
@@ -214,7 +214,19 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 - 代價也量了：寫入出餐慢約 75%（每筆約多 0.02 ms）、新索引約 310 MB（扣掉被取代的索引，淨增加約 250 MB）；老闆偶爾才看的「全部門市食材消耗」因此**刻意不完全涵蓋**
 - 量測腳本在 [`benchmarks/report-indexes`](benchmarks/report-indexes)，可以重跑
 
-### 15. Code Review 核心檢查清單
+### 15. 權限清單：三種身分的畫面一眼就分得出來
+
+登入與 `GET /api/auth/me` 回傳**權限清單**（老闆 22 項、店長 17 項、員工 6 項），前端依此決定顯示哪些區塊與按鈕（[PR 說明](docs/pull-requests/2-8-role-based-ui.md)）：
+
+| | 老闆 | 店長 | 店員 |
+|---|---|---|---|
+| 畫面 | 深藍色**總部儀表板**：重點數字、各門市營業額長條圖、近 7 天趨勢線、待核准提示 | 綠色**門市管理**：庫存與建議叫貨量、叫貨、核准、收貨、快報 | 橘色**現場作業**：大大的出餐按鈕、收貨、該補貨的食材，沒有任何金額 |
+
+- **清單與 API 一定一致**：每一項權限 × 三種身分 × 系統設定開／關，132 個探測實際呼叫 API 比對；權限分到「哪一類資料」（例如總部商品），清單說可以的操作 API 一定允許
+- **前端只看權限、不看角色**（業界做法：Toast 依職務決定 POS 首頁的功能；OWASP 建議角色與權限分開）；隱藏按鈕只是讓畫面好用，真正的檢查仍在每支 API
+- Playwright 畫面示範可以看到三種身分輪流登入、滑鼠游標一步步操作（[執行方式](docs/local-testing.md#5-畫面示範用-playwright-看完整業務流程)）
+
+### 16. Code Review 核心檢查清單
 
 把 PR 2-1～2-4 的 review 一再發現的問題（例如「只改明細時版本號沒更新」發生了三次），整理成 [核心檢查清單](docs/review-checklist.md)：每一項都有「為什麼重要」的實際例子與「怎麼確認」，附名詞解釋，技術主管與初階工程師都看得懂。每個 PR 依清單逐項檢查並附上證據。
 
@@ -233,6 +245,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 2-5b | 連鎖總部報表：門市比較、庫存價值、收貨稽核、拆單標記（[PR 說明](docs/pull-requests/2-5b-chain-reports.md)） | ✅ 完成 |
 | 2-6 | 每日營運快報的 Dapper 版本與結果一致性測試（[PR 說明](docs/pull-requests/2-6-dapper-report.md)） | ✅ 完成 |
 | 2-7 | 報表索引：加索引前後的讀取次數、執行計畫、寫入成本與空間實測（[PR 說明](docs/pull-requests/2-7-report-indexes.md)） | ✅ 完成 |
+| 2-8 | 權限清單與依身分不同的畫面（老闆儀表板、店長管理、店員現場作業）（[PR 說明](docs/pull-requests/2-8-role-based-ui.md)） | ✅ 完成 |
 
 **設計原則**：同一套系統要讓大型連鎖與中小型餐廳都能使用、可依需求調整，每條業務規則都先參考業界做法（見設計文件「設計原則」一節）。
 
@@ -256,9 +269,9 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ## 測試
 
-264 個測試：
+399 個測試（另有 1 個畫面示範，預設略過）：
 
-- **255 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間換算的 67 個單元測試不需要資料庫
+- **390 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間換算的 67 個單元測試不需要資料庫
 - **9 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程
 
 **出餐扣庫存**（5 個，直接呼叫 Service）：
@@ -346,9 +359,11 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 **EF Core 與 Dapper 的一致性**（2 個）：同一支每日營運快報用 EF Core 與 Dapper（手寫 SQL）各做一次，用固定亂數種子產生的資料（含台灣午夜前後的時間、小數位數很多的金額、部分拒收）比較 7 種期間與門市的組合，**每一個欄位都要相同**；也驗證 Dapper 在已開啟的交易中讀得到同一個交易剛寫入的資料。三個突變測試（時區、拒收、門市條件）都會讓測試失敗。
 
+**權限清單**（135 個）：三種身分的清單各不相同、跟著系統設定更新；**每一項權限 × 三種身分 × 設定開／關（132 個探測），清單說可以 ⇔ API 不會回 403**。六個突變測試（多給、少給、設定檢查被拿掉）都會讓測試失敗。
+
 **端對端測試**（9 個，Playwright）：**老闆比較各門市與查看庫存價值、店長只看到自己門市**；**店長出餐後看商品銷售排行與成本率、員工只看得到低庫存清單**；單店小餐廳老闆直接叫貨；連鎖門市店長在規則內自行核准、超過上限轉給老闆；**店長設定尾牙備貨、看建議叫貨量、叫太多只提醒、老闆查得到紀錄**；**員工分批收貨並拒收爛掉的部分、店長結案**；商品出餐與下架；員工看不到金額；未登入回 401。
 
-**畫面示範**（1 個，預設略過）：開啟看得見的瀏覽器，滑鼠游標一步步操作操作台頁面，走完出餐、叫貨、核准、收貨、結案、報表；每一步都有斷言。設定 `E2E_DEMO=1` 才執行，平常的 `dotnet test` 不會跳出瀏覽器（[執行方式](docs/local-testing.md#5-畫面示範用-playwright-看完整業務流程)）。
+**畫面示範**（1 個，預設略過）：開啟看得見的瀏覽器，老闆、店長、店員輪流登入（畫面配色、區塊、權限都不同），滑鼠游標一步步走完出餐、叫貨、核准、收貨、結案、報表；每一步都有斷言。設定 `E2E_DEMO=1` 才執行，平常的 `dotnet test` 不會跳出瀏覽器（[執行方式](docs/local-testing.md#5-畫面示範用-playwright-看完整業務流程)）。
 
 **競態條件**（20 個，以 `SaveChangesInterceptor` 讓競態必定發生）：出餐時商品被刪除、同時建立同名商品、刪除時剛好有人出餐、核准時叫貨單剛好被取消、修改叫貨單時剛好被核准等，皆回傳正確的 404／409／400，**不會出現 500**。
 
@@ -356,7 +371,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ```bash
 docker compose up -d   # 整合測試與 E2E 都需要 SQL Server
-dotnet test            # 一次執行全部 264 個測試
+dotnet test            # 一次執行全部 399 個測試
 ```
 
 ## 本機執行
@@ -394,7 +409,7 @@ dotnet run --project src/InventoryApi
 
 ```
 src/InventoryApi/
-├─ Auth/          JWT 設定、Token 簽發、角色常數、從 Token 取得門市範圍
+├─ Auth/          JWT 設定、Token 簽發、角色常數、權限清單（Permissions）、從 Token 取得門市範圍
 ├─ Controllers/   AuthController（登入）、IngredientsController、ProductsController、PurchaseOrdersController、
 │                 ApprovalPoliciesController（核准規則）、SettingsController（系統設定）、
 │                 StockLevelCampaignsController（庫存活動）、StockLevelHistoryController（標準量修改紀錄）、
@@ -431,6 +446,7 @@ tests/InventoryApi.Tests/
 ├─ ReportTests.cs              營運報表的整合測試（切日、快照、帳對得起來、權限）
 ├─ ChainReportTests.cs         連鎖總部報表的整合測試（門市比較、庫存價值、收貨稽核、拆單標記）
 ├─ ReportEngineConsistencyTests.cs EF Core 與 Dapper 版本的結果一致性測試
+├─ PermissionTests.cs          權限清單與 API 實際權限的一致性測試
 ├─ TaipeiCalendarTests.cs      台灣時間換算的單元測試
 └─ TestStores.cs、WeekBoundary.cs 建立獨立測試門市；避開週界的輔助工具
 tests/InventoryApi.E2E/
