@@ -348,6 +348,8 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 **端對端測試**（9 個，Playwright）：**老闆比較各門市與查看庫存價值、店長只看到自己門市**；**店長出餐後看商品銷售排行與成本率、員工只看得到低庫存清單**；單店小餐廳老闆直接叫貨；連鎖門市店長在規則內自行核准、超過上限轉給老闆；**店長設定尾牙備貨、看建議叫貨量、叫太多只提醒、老闆查得到紀錄**；**員工分批收貨並拒收爛掉的部分、店長結案**；商品出餐與下架；員工看不到金額；未登入回 401。
 
+**畫面示範**（1 個，預設略過）：開啟看得見的瀏覽器，滑鼠游標一步步操作操作台頁面，走完出餐、叫貨、核准、收貨、結案、報表；每一步都有斷言。設定 `E2E_DEMO=1` 才執行，平常的 `dotnet test` 不會跳出瀏覽器（[執行方式](docs/local-testing.md#5-畫面示範用-playwright-看完整業務流程)）。
+
 **競態條件**（20 個，以 `SaveChangesInterceptor` 讓競態必定發生）：出餐時商品被刪除、同時建立同名商品、刪除時剛好有人出餐、核准時叫貨單剛好被取消、修改叫貨單時剛好被核准等，皆回傳正確的 404／409／400，**不會出現 500**。
 
 為了確認測試真的擋得住錯誤，曾刻意移除門市過濾、角色限制、商品樂觀鎖的強制更新、叫貨單的例外攔截、門市鎖、收貨的原子更新與強制更新叫貨單等程式碼，對應的測試皆會失敗。
@@ -360,6 +362,8 @@ dotnet test            # 一次執行全部 264 個測試
 ## 本機執行
 
 需求：.NET 10 SDK、Docker Desktop
+
+> **完整的本地測試流程**（含密碼產生教學、每一步怎麼確認成功、更換密碼、Playwright 畫面示範、常見問題）見 **[docs/local-testing.md](docs/local-testing.md)**。下面是精簡版。
 
 ```bash
 # 1. 設定資料庫密碼（至少 8 碼，含大小寫、數字、符號）
@@ -431,9 +435,12 @@ tests/InventoryApi.Tests/
 └─ TestStores.cs、WeekBoundary.cs 建立獨立測試門市；避開週界的輔助工具
 tests/InventoryApi.E2E/
 ├─ ApiServerFixture.cs         把 API 當成獨立程式啟動（真實埠號、InventoryDb_E2E 資料庫）
-└─ BusinessFlowTests.cs        Playwright 端對端測試：9 個業務情境
+├─ BusinessFlowTests.cs        Playwright 端對端測試：9 個業務情境
+├─ DemoWalkthroughTests.cs     畫面示範：看得見的瀏覽器、滑鼠游標一步步操作（設定 E2E_DEMO=1 才執行）
+└─ Demo/console.html           畫面示範用的操作台頁面（只呼叫 API）
 benchmarks/report-indexes/      報表索引的效能量測（灌入一年的資料、量測查詢與寫入，手動執行；results/ 是原始量測結果）
 docs/
+├─ local-testing.md           本地測試流程：密碼產生、設定、測試、畫面示範、常見問題
 ├─ technical-guide.md         技術說明：程式碼的作用、驗證方法、功能完整的證據（給技術主管與各階段工程師）
 ├─ phase2-purchasing-design.md 階段 2 設計文件
 ├─ review-checklist.md         Code Review 核心檢查清單（附名詞解釋）

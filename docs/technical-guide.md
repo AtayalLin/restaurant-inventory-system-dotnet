@@ -6,7 +6,7 @@
 > 3. 憑什麼說功能是完整、正確的？
 >
 > **最後更新**：2026-12-05（階段 2 全部完成：PR 2-1～2-7）
-> **相關文件**：[README](../README.md)（功能與快速開始）、[階段 2 設計文件](phase2-purchasing-design.md)（業務規則與設計決策）、[核心檢查清單](review-checklist.md)、[各 PR 說明](pull-requests/)
+> **相關文件**：[README](../README.md)（功能與快速開始）、[本地測試流程](local-testing.md)（密碼產生、設定、畫面示範）、[階段 2 設計文件](phase2-purchasing-design.md)（業務規則與設計決策）、[核心檢查清單](review-checklist.md)、[各 PR 說明](pull-requests/)
 
 ---
 
@@ -400,6 +400,7 @@ SQL Server
 | [PurchaseOrderServiceTests](../tests/InventoryApi.Tests/PurchaseOrderServiceTests.cs) | 2 | 需要固定時間才能重現的情況 |
 | [ReportEngineConsistencyTests](../tests/InventoryApi.Tests/ReportEngineConsistencyTests.cs) | 2 | EF Core 與 Dapper 結果完全相同；Dapper 沿用 EF Core 的交易 |
 | [BusinessFlowTests](../tests/InventoryApi.E2E/BusinessFlowTests.cs)（E2E） | 9 | 9 個真實業務情境：單店老闆直接叫貨、連鎖店長規則內核准、尾牙備貨、分批收貨與拒收、報表與權限等 |
+| [DemoWalkthroughTests](../tests/InventoryApi.E2E/DemoWalkthroughTests.cs)（畫面示範） | 1（預設略過） | 開啟看得見的瀏覽器，滑鼠游標一步步走完出餐、叫貨、核准、收貨、結案、報表 12 個步驟，每一步都有斷言；設定 `E2E_DEMO=1` 才執行（[本地測試流程第 5 節](local-testing.md#5-畫面示範用-playwright-看完整業務流程)） |
 
 ### 7.3 讓「很難發生的情況」每次都發生
 
@@ -544,7 +545,7 @@ dotnet ef migrations has-pending-model-changes --project src/InventoryApi
 dotnet run --project src/InventoryApi
 ```
 
-首次設定（`.env`、User Secrets、JWT 金鑰）見 [README「本機執行」](../README.md#本機執行)。重跑效能量測見 [PR 2-7 說明](pull-requests/2-7-report-indexes.md#2-重跑效能量測)。
+首次設定（密碼產生、`.env`、User Secrets、JWT 金鑰）與 Playwright 畫面示範，見 **[本地測試流程](local-testing.md)**。重跑效能量測見 [PR 2-7 說明](pull-requests/2-7-report-indexes.md#2-重跑效能量測)。
 
 ---
 
