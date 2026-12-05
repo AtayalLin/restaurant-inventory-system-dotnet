@@ -7,7 +7,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
-![xUnit](https://img.shields.io/badge/tests-423%20passed%20(xUnit%20%2B%20Playwright)-success)
+![xUnit](https://img.shields.io/badge/tests-448%20passed%20(xUnit%20%2B%20Playwright)-success)
 
 > **技術說明**：每一段程式碼解決什麼問題、問題怎麼被發現與證明、憑什麼說功能完整，請見 **[docs/技術說明.md](docs/技術說明.md)**（技術主管、資深與初階工程師各有建議的閱讀路線）。
 
@@ -182,7 +182,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 - **四支報表**：每日營運快報（和上週同一天比較）、商品銷售排行（成本率、毛利）、食材消耗（理論用量）、低庫存清單（員工也看得到，只有數量）
 - **存下「當時」的值**：出餐存下當時的售價與每份成本，庫存異動存下當時的單價。之後改價或漲價，過去的報表不變；兩份報表的成本合計對得起來（有測試驗證）
-- **帳要對得起來**：手動調整庫存（例如盤點短少）與期初庫存也留下紀錄，「進貨 − 用量 ＋ 調整 ＝ 庫存變化」
+- **帳要對得起來**：手動調整庫存（例如盤點短少）與期初庫存也留下紀錄，「進貨 − 用量 − 損耗 ＋ 調整 ＝ 庫存變化」
 - **台灣時間切日在資料庫完成**：查詢條件用 UTC 範圍（讓索引用得到），分組時才換成台灣日期，只傳回每天一列
 - **連鎖總部報表**（PR 2-5b）：門市比較、庫存價值、收貨稽核、拆單標記。拆單標記用**送出時記下的單張上限**與**核准時記下的核准者角色**判斷，老闆之後調整規則、店長之後升職，過去的拆單照樣標記得出來；分組不受查詢期間影響，跨月的拆單在兩個月看到的是同一組
 
@@ -216,7 +216,9 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ### 15. 權限清單：三種身分的畫面一眼就分得出來
 
-登入與 `GET /api/auth/me` 回傳**權限清單**（老闆 22 項、店長 17 項、員工 6 項），前端依此決定顯示哪些區塊與按鈕（[PR 說明](docs/2-8-權限清單與依身分的畫面.md)）：
+登入與 `GET /api/auth/me` 回傳**損耗登記**（17 個 HTTP 整合測試、2 個競態測試）：扣庫存、超過庫存整批不扣、同一食材不同原因、老闆依設定、損耗報表與食材消耗的帳；**登記損耗與出餐同時發生兩筆都扣到**；**重送只扣一次**（含同時送出、內容不同、全零編號）。十一個突變測試都會讓測試失敗。
+
+**權限清單**（老闆 22 項、店長 17 項、員工 6 項），前端依此決定顯示哪些區塊與按鈕（[PR 說明](docs/2-8-權限清單與依身分的畫面.md)）：
 
 | | 老闆 | 店長 | 店員 |
 |---|---|---|---|
@@ -235,7 +237,16 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 - **報表期間**：自然月（台灣的月營收慣例），或連鎖常用的 13 期（每期 28 天、同一個星期幾開始）
 - 修改設定時讀取就鎖住那一列：兩個修改同時進來時排隊，不會遺失修改或拼出不一致的設定
 
-### 17. Code Review 核心檢查清單
+### 17. 損耗登記：已知的損失和無法解釋的差異分開
+
+員工、店長登記過期、掉落、做錯等損耗，扣庫存並記下原因、當時的單價與登記者（[PR 說明](docs/2-10-損耗登記.md)）：
+
+- **原因是固定清單、沒有「其他」**：每個原因對應一個要改善的流程（過期 → 叫貨量；做錯 → 教育訓練）
+- **重送只扣一次**：前端每次登記帶一個請求編號（冪等鍵），連點兩下或網路逾時後重送不會扣兩次；同一個編號送了不同內容回 422；同時送出時以鎖排隊、唯一索引為第二道防線
+- **原子扣庫存**：`Stock = Stock − 損耗`，條件「扣完不能小於 0」寫在 UPDATE 裡，和同時發生的出餐不會互相蓋掉
+- 損耗報表依原因、食材統計並和營業額比較；之後的差異報表會把「實際 − 理論」拆成已登記的損耗與無法解釋的差異
+
+### 18. Code Review 核心檢查清單
 
 把 PR 2-1～2-4 的 review 一再發現的問題（例如「只改明細時版本號沒更新」發生了三次），整理成 [核心檢查清單](docs/核心檢查清單.md)：每一項都有「為什麼重要」的實際例子與「怎麼確認」，附名詞解釋，技術主管與初階工程師都看得懂。每個 PR 依清單逐項檢查並附上證據。
 
@@ -256,7 +267,8 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 2-7 | 報表索引：加索引前後的讀取次數、執行計畫、寫入成本與空間實測（[PR 說明](docs/2-7-報表索引.md)） | ✅ 完成 |
 | 2-8 | 權限清單與依身分不同的畫面（老闆儀表板、店長管理、店員現場作業）（[PR 說明](docs/2-8-權限清單與依身分的畫面.md)） | ✅ 完成 |
 | 2-9 | 餐廳規模與業態設定：依單店、中型、大型連鎖與業態帶入建議值、成本目標值、報表期間（[PR 說明](docs/2-9-餐廳規模與業態設定.md)） | ✅ 完成 |
-| 2-10～2-13 | 盤點、損耗與財務報表：損耗登記、盲盤、實際 vs 理論食材成本、損益表（依美國餐飲業統一會計制度 USAR），依單店、中型、大型連鎖帶入不同的預設值（[規劃](docs/階段2設計文件.md#39-盤點損耗與財務報表2026-12-05-規劃pr-2-92-13)） | 規劃中 |
+| 2-10 | 損耗登記：固定原因、當時單價、重送只扣一次（請求編號）；損耗報表（[PR 說明](docs/2-10-損耗登記.md)） | ✅ 完成 |
+| 2-11～2-13 | 盤點與財務報表：盲盤、實際 vs 理論食材成本、損益表（依美國餐飲業統一會計制度 USAR），依單店、中型、大型連鎖帶入不同的預設值（[規劃](docs/階段2設計文件.md#39-盤點損耗與財務報表2026-12-05-規劃pr-2-92-13)） | 規劃中 |
 
 **設計原則**：同一套系統要讓大型連鎖與中小型餐廳都能使用、可依需求調整，每條業務規則都先參考業界做法（見設計文件「設計原則」一節）。
 
@@ -280,9 +292,9 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ## 測試
 
-423 個測試（另有 1 個畫面示範，預設略過）：
+448 個測試（另有 1 個畫面示範，預設略過）：
 
-- **414 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間與報表期間換算的 81 個單元測試不需要資料庫
+- **439 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間與報表期間換算的 81 個單元測試不需要資料庫
 - **9 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程
 
 **出餐扣庫存**（5 個，直接呼叫 Service）：
@@ -362,7 +374,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 |---|---|
 | 正確性 | 營業額、成本率、毛利、占比、與上週同一天比較；**台灣時間切日**（UTC 23:30 屬於台灣的隔天）；沒營業的日子不會除以 0 |
 | 快照 | **之後改價或漲價不影響過去的報表**；商品排行與食材消耗的成本合計一致；昂貴食材的成本不會溢位 |
-| 帳 | 期初庫存與手動調整都有紀錄，進貨 − 用量 ＋ 調整 ＝ 庫存變化；有出餐或進貨紀錄的食材不能刪除 |
+| 帳 | 期初庫存與手動調整都有紀錄，進貨 − 用量 − 損耗 ＋ 調整 ＝ 庫存變化；有出餐、進貨或損耗紀錄的食材不能刪除 |
 | 權限 | 員工只能看低庫存清單；店長只看自己門市；老闆可指定門市或看全部 |
 | 規模 | 一家門市有 2200 項食材時，低庫存清單與食材列表都回傳全部（不會超過 SQL Server 2100 個參數的上限） |
 
@@ -384,7 +396,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ```bash
 docker compose up -d   # 整合測試與 E2E 都需要 SQL Server
-dotnet test            # 一次執行全部 423 個測試
+dotnet test            # 一次執行全部 448 個測試
 ```
 
 ## 本機執行
@@ -426,11 +438,11 @@ src/InventoryApi/
 ├─ Controllers/   AuthController（登入）、IngredientsController、ProductsController、PurchaseOrdersController、
 │                 ApprovalPoliciesController（核准規則）、SettingsController（系統設定）、
 │                 StockLevelCampaignsController（庫存活動）、StockLevelHistoryController（標準量修改紀錄）、
-│                 ReportsController（營運報表）、ServeController（出餐）、ApiControllerBase（共用：把 Service 結果轉成 HTTP 回應）
+│                 ReportsController（營運報表）、WasteController（損耗）、ServeController（出餐）、ApiControllerBase（共用：把 Service 結果轉成 HTTP 回應）
 ├─ Services/      InventoryService（出餐扣庫存）、ProductService（商品與配方）、PurchaseOrderService（叫貨單）、
 │                 ApprovalPolicyService（核准規則管理）、ApprovalPolicyEvaluator（核准層級判斷，純邏輯）、
 │                 StockLevelService（庫存標準量、活動、修改紀錄）、StockLevelSnapshot（建議叫貨量的計算，純邏輯）、
-│                 GoodsReceiptService（收貨入庫）、ReportService（營運報表）、DapperReportService（每日營運快報的 Dapper 版本）、
+│                 GoodsReceiptService（收貨入庫）、WasteService（損耗登記）、ReportService（營運報表）、DapperReportService（每日營運快報的 Dapper 版本）、
 │                 DailySummaryBuilder（快報的組裝，兩個版本共用）、
 │                 TaipeiCalendar（台灣時間的週界）、ServiceResult（共用的業務結果型別）
 ├─ Models/        Store、AppUser、Ingredient、Product、RecipeItem、StockLog、ServeRecord、
@@ -462,6 +474,7 @@ tests/InventoryApi.Tests/
 ├─ PermissionTests.cs          權限清單與 API 實際權限的一致性測試
 ├─ RestaurantProfileTests.cs   餐廳規模與業態設定、報表期間
 ├─ ReportingCalendarTests.cs   報表期間與建議值的單元測試
+├─ WasteTests.cs               損耗登記、損耗報表、重送只扣一次
 ├─ TaipeiCalendarTests.cs      台灣時間換算的單元測試
 └─ TestStores.cs、WeekBoundary.cs 建立獨立測試門市；避開週界的輔助工具
 tests/InventoryApi.E2E/
