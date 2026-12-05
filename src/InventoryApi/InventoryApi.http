@@ -211,7 +211,7 @@ DELETE {{host}}/api/products/{{storeProductId}}
 Authorization: Bearer {{token}}
 
 ### ==================== 叫貨單（PR 2-2） ====================
-# 規則：店長建單與修改；這個 PR 只有老闆能核准（需帶 rowVersion）；待核准、已核准都可以取消
+# 規則：店長建單與修改；門市還沒有核准規則時只有老闆能核准（需帶 rowVersion，規則見第 27～31 個請求）；待核准、已核准都可以取消
 # 請依序執行：22 → 23 → 24 → 25 → 26
 
 ### 22. 店長建立叫貨單（應回 201，status = Pending，總金額 710）
@@ -232,7 +232,8 @@ Content-Type: application/json
 
 { "lines": [ { "ingredientId": 1, "quantity": 1000 } ] }
 
-### 22-2. 老闆建立叫貨單（應回 403：老闆是總部，只定規則與核准，不參與日常採購）
+### 22-2. 老闆建立叫貨單但沒有指定門市（應回 400：老闆管理多家門市，必須指定 storeId；正確的寫法見第 27-1 個請求）
+# 大型連鎖可以在系統設定關閉「老闆可以建單」，關閉後老闆建單回 403
 POST {{host}}/api/purchase-orders
 Authorization: Bearer {{bossToken}}
 Content-Type: application/json
