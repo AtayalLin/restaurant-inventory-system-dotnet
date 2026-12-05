@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>進銷存操作台（示範）</title>
+<!--
+  Playwright 示範用的操作台：只負責呼叫 API、把結果顯示出來，所有業務規則都在後端。
+  由 DemoWalkthroughTests 載入（http://demo.local/），/api/* 的請求由 Playwright 轉送到真正啟動的 API。
+-->
+<style>
+  :root { --bg:#f4f1ea; --card:#fffdf8; --ink:#2b2622; --muted:#7a7068; --line:#e3dccf;
+          --accent:#b4532a; --ok:#2f7d4f; --bad:#b3261e; --warn:#a86b00; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 "Microsoft JhengHei","Noto Sans TC",sans-serif; }
+  header { display:flex; align-items:center; justify-content:space-between; padding:12px 20px; background:var(--ink); color:#fff; }
+  header h1 { margin:0; font-size:18px; letter-spacing:1px; }
+  #who { font-size:14px; padding:4px 12px; border-radius:999px; background:#ffffff22; }
+  #caption { margin:12px 20px 0; padding:10px 16px; border-left:5px solid var(--accent); background:#fff3e8;
+             font-size:17px; font-weight:bold; min-height:46px; }
+  main { display:grid; grid-template-columns: 1fr 1fr 1fr; gap:14px; padding:14px 20px 20px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  section h2 { margin:0 0 8px; font-size:15px; color:var(--accent); }
+  label { display:block; font-size:13px; color:var(--muted); margin-top:6px; }
+  input, select { width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  button { margin-top:8px; padding:7px 12px; border:0; border-radius:6px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+  button.secondary { background:#6b625a; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:normal; }
+  .changed { animation: flash 1.6s ease; }
+  @keyframes flash { 0%{background:#ffe08a;} 100%{background:transparent;} }
+  #order { font-size:14px; } #order b { font-size:15px; }
+  .status { display:inline-block; padding:1px 8px; border-radius:999px; background:#eee5d6; }
+  #log { grid-column: 1 / -1; max-height:190px; overflow:auto; font:13px/1.6 Consolas, monospace; }
+  #log div { padding:2px 0; border-bottom:1px dashed var(--line); }
+  .s2 { color:var(--ok); } .s4 { color:var(--bad); } .s5 { color:var(--bad); }
+  #message { margin-top:8px; font-size:14px; min-height:20px; }
+  #message.bad { color:var(--bad); } #message.ok { color:var(--ok); }
+</style>
+</head>
+<body>
+<header><h1>🍳 餐飲進銷存操作台（API 示範）</h1><span id="who">尚未登入</span></header>
+<div id="caption">準備開始示範</div>
+<main>
+  <section>
+    <h2>① 登入</h2>
+    <label for="username">帳號</label><input id="username" autocomplete="off">
+    <label for="password">密碼</label><input id="password" type="password">
+    <button id="login">登入</button>
+    <h2 style="margin-top:14px">② 出餐</h2>
+    <label for="product">商品</label><select id="product"></select>
+    <label for="serveQty">份數</label><input id="serveQty" type="number" value="1">
+    <button id="serve">出餐</button>
+    <div id="message"></div>
+  </section>
+
+  <section>
+    <h2>③ 食材庫存</h2>
+    <table><thead><tr><th>食材</th><th>庫存</th><th>安全庫存</th><th>單價</th></tr></thead><tbody id="stock"></tbody></table>
+    <button id="refresh" class="secondary">重新整理</button>
+    <h2 style="margin-top:14px">⑥ 每日營運快報（今天）</h2>
+    <button id="report">查詢快報</button>
+    <table id="reportTable" style="margin-top:6px"></table>
+  </section>
+
+  <section>
+    <h2>④ 叫貨單</h2>
+    <div class="row">
+      <div><label for="poIngredient">食材</label><select id="poIngredient"></select></div>
+      <div><label for="poQty">數量</label><input id="poQty" type="number"></div>
+    </div>
+    <button id="createPo">建立叫貨單</button>
+    <button id="approvePo" class="secondary">核准</button>
+    <div id="order" style="margin-top:8px">還沒有叫貨單</div>
+    <h2 style="margin-top:14px">⑤ 收貨入庫</h2>
+    <div class="row">
+      <div><label for="accepted">實收</label><input id="accepted" type="number"></div>
+      <div><label for="rejected">拒收</label><input id="rejected" type="number" value="0"></div>
+    </div>
+    <label for="rejectReason">拒收原因</label><input id="rejectReason">
+    <button id="receive">收貨</button>
+    <button id="replay" class="secondary">用剛才的版本號再送一次</button>
+    <label for="closeReason">結案原因</label><input id="closeReason">
+    <button id="closePo" class="secondary">短收結案</button>
+  </section>
+
+  <section id="log"><h2>API 呼叫紀錄（方法 路徑 → 狀態碼）</h2></section>
+</main>
+
+<script>
+  let token = null, order = null, lastReceipt = null;
+  const $ = id => document.getElementById(id);
+  const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);   // 台灣日期
+
+  window.demoCaption = text => { $('caption').textContent = text; };
+
+  async function api(method, path, body) {
+    const res = await fetch(path, {
+      method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      body: body ? JSON.stringify(body) : undefined });
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : null;
+    const line = document.createElement('div');
+    line.className = 's' + String(res.status)[0];
+    line.textContent = `${method} ${path} → ${res.status}${data && data.title ? '　' + data.title : ''}`;
+    $('log').appendChild(line); line.scrollIntoView({ block: 'nearest' });
+    return { status: res.status, data };
+  }
+
+  function message(text, ok) { const m = $('message'); m.textContent = text; m.className = ok ? 'ok' : 'bad'; }
+  function flash(el) { el.classList.remove('changed'); void el.offsetWidth; el.classList.add('changed'); }
+
+  async function loadStock() {
+    const { status, data } = await api('GET', '/api/ingredients');
+    if (status !== 200) return;
+    $('stock').innerHTML = data.filter(i => i.storeId === 1).map(i =>
+      `<tr data-id="${i.id}"><td>${i.name}</td><td class="stock">${i.stock} ${i.unit}</td><td>${i.safetyStock}</td>` +
+      `<td>${i.unitCost === null ? '（看不到）' : i.unitCost}</td></tr>`).join('');
+    flash($('stock'));
+    $('poIngredient').innerHTML = data.filter(i => i.storeId === 1).map(i => `<option value="${i.id}">${i.name}</option>`).join('');
+  }
+
+  async function loadProducts() {
+    const { status, data } = await api('GET', '/api/products');
+    if (status === 200) $('product').innerHTML = data.filter(p => p.storeId === 1)
+      .map(p => `<option value="${p.id}">${p.name}（${p.price} 元）</option>`).join('');
+  }
+
+  const statusText = { Pending: '待核准', Approved: '已核准', PartiallyReceived: '部分到貨', Received: '已到齊', Closed: '短收結案', Cancelled: '已取消' };
+  function showOrder() {
+    if (!order) return;
+    $('order').innerHTML = `<b>叫貨單 #${order.id}</b>　<span class="status">${statusText[order.status] || order.status}</span><br>` +
+      `核准層級：${order.approvalLevel === 'Owner' ? '需要老闆核准' : '店長可以核准'}` +
+      (order.totalAmount != null ? `　金額：${order.totalAmount} 元` : '　金額：（看不到）');
+    flash($('order'));
+  }
+
+  $('login').onclick = async () => {
+    token = null;
+    const { status, data } = await api('POST', '/api/auth/login', { username: $('username').value, password: $('password').value });
+    if (status !== 200) { message('登入失敗：' + data.title, false); return; }
+    token = data.accessToken;
+    const roles = { Owner: '老闆', Manager: '店長', Staff: '員工' };
+    $('who').textContent = `${data.username}（${roles[data.role]}${data.storeId ? '・門市 ' + data.storeId : '・全部門市'}）`;
+    message('登入成功', true);
+    await loadStock(); await loadProducts();
+  };
+
+  $('refresh').onclick = loadStock;
+
+  $('serve').onclick = async () => {
+    const { status, data } = await api('POST', `/api/products/${$('product').value}/serve`, { quantity: Number($('serveQty').value) });
+    if (status === 200) message('出餐完成', true);
+    else if (status === 422) message('庫存不足，整筆不扣：' + data.shortages.map(s => `${s.name} 需要 ${s.required}、只有 ${s.available}`).join('；'), false);
+    else message(`失敗（${status}）`, false);
+    await loadStock();
+  };
+
+  $('createPo').onclick = async () => {
+    const { status, data } = await api('POST', '/api/purchase-orders',
+      { note: 'Playwright 示範', lines: [{ ingredientId: Number($('poIngredient').value), quantity: Number($('poQty').value) }] });
+    if (status === 201) { order = data; showOrder(); message('叫貨單已建立', true); } else message(`失敗（${status}）：${data.title}`, false);
+  };
+
+  $('approvePo').onclick = async () => {
+    const { status, data } = await api('POST', `/api/purchase-orders/${order.id}/approve`, { rowVersion: order.rowVersion });
+    if (status === 200) { order = data; showOrder(); message('已核准', true); } else message(`不能核准（${status}）：${data.title}`, false);
+  };
+
+  async function receive(rowVersion) {
+    const rejected = Number($('rejected').value);
+    const body = { rowVersion, lines: [{ ingredientId: order.lines[0].ingredientId, acceptedQty: Number($('accepted').value),
+      rejectedQty: rejected, rejectReason: rejected > 0 ? $('rejectReason').value : null }] };
+    const { status, data } = await api('POST', `/api/purchase-orders/${order.id}/receipts`, body);
+    if (status === 201) {
+      lastReceipt = rowVersion;
+      order.status = data.purchaseOrderStatus; order.rowVersion = data.purchaseOrderRowVersion;
+      showOrder(); message('收貨完成，實收的量已入庫', true);
+    } else message(`收貨失敗（${status}）：${data.title}`, false);
+    await loadStock();
+  }
+  $('receive').onclick = () => receive(order.rowVersion);
+  $('replay').onclick = () => receive(lastReceipt);
+
+  $('closePo').onclick = async () => {
+    const { status, data } = await api('POST', `/api/purchase-orders/${order.id}/close`, { reason: $('closeReason').value });
+    if (status === 200) { order = data; showOrder(); message('已短收結案', true); } else message(`失敗（${status}）：${data.title}`, false);
+  };
+
+  $('report').onclick = async () => {
+    const { status, data } = await api('GET', `/api/reports/daily-summary?from=${today}&to=${today}`);
+    if (status !== 200) { $('reportTable').innerHTML = `<tr><td style="color:var(--bad)">${status}：${data.title || '沒有權限'}</td></tr>`; return; }
+    const d = data.days[0];
+    $('reportTable').innerHTML = `<tr><th>份數</th><th>營業額</th><th>食材成本</th><th>成本率</th><th>進貨金額</th></tr>` +
+      `<tr><td>${d.servings}</td><td>${d.sales}</td><td>${d.foodCost}</td><td>${d.foodCostPercent ?? '-'}%</td><td>${d.purchaseAmount}</td></tr>`;
+    flash($('reportTable'));
+  };
+</script>
+</body>
+</html>
