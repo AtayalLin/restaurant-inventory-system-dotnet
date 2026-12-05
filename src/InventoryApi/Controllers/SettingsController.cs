@@ -20,9 +20,7 @@ public class SettingsController(AppDbContext db, TimeProvider clock) : Controlle
     [HttpGet]
     public async Task<SettingsResponse> Get()
     {
-        // 設定那一筆萬一不存在（例如被誤刪），回傳預設值，而不是 500
-        var settings = await db.SystemSettings.AsNoTracking().SingleOrDefaultAsync(s => s.Id == SystemSetting.SingletonId)
-                       ?? new SystemSetting();
+        var settings = await db.GetSystemSettingAsync();   // 設定那一筆不存在時回傳預設值，而不是 500
         return new SettingsResponse(settings.OwnerCanCreatePurchaseOrders);
     }
 

@@ -176,8 +176,7 @@ public class GoodsReceiptService(AppDbContext db, TimeProvider clock)
 
     /// <summary>系統設定「老闆可以建單」：開啟＝老闆參與日常叫貨（小餐廳），也可以收貨。設定遺失時採用預設值</summary>
     private async Task<bool> OwnerTakesPartInPurchasingAsync() =>
-        (await db.SystemSettings.AsNoTracking().SingleOrDefaultAsync(s => s.Id == SystemSetting.SingletonId)
-         ?? new SystemSetting()).OwnerCanCreatePurchaseOrders;
+        (await db.GetSystemSettingAsync()).OwnerCanCreatePurchaseOrders;
 
     private IQueryable<PurchaseOrder> Visible(int? storeScope) =>
         storeScope is null ? db.PurchaseOrders : db.PurchaseOrders.Where(o => o.StoreId == storeScope);

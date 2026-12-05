@@ -208,9 +208,7 @@ public class PurchaseOrderService(AppDbContext db, TimeProvider clock)
     /// <summary>系統設定不允許老闆建單時（大型連鎖模式）回傳原因；允許時回傳 null</summary>
     private async Task<string?> OwnerBlockedMessageAsync()
     {
-        // 設定那一筆萬一不存在（例如被誤刪），採用模型的預設值，而不是讓每次建單都變成 500
-        var setting = await db.SystemSettings.AsNoTracking().SingleOrDefaultAsync(s => s.Id == SystemSetting.SingletonId)
-                      ?? new SystemSetting();
+        var setting = await db.GetSystemSettingAsync();   // 設定那一筆不存在時採用預設值
         return setting.OwnerCanCreatePurchaseOrders ? null : "系統設定為「老闆不建立叫貨單」，請由店長建立或修改";
     }
 

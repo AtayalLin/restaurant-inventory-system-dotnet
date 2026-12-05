@@ -41,6 +41,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<GoodsReceipt> GoodsReceipts => Set<GoodsReceipt>();
     public DbSet<GoodsReceiptLine> GoodsReceiptLines => Set<GoodsReceiptLine>();
 
+    /// <summary>
+    /// 讀取系統設定（只有一筆）。那一筆萬一不存在（例如被誤刪），採用模型的預設值，
+    /// 而不是讓建單、收貨、登入都變成 500。建單、收貨、系統設定、權限清單共用這個方法，判斷才會一致
+    /// </summary>
+    public async Task<SystemSetting> GetSystemSettingAsync() =>
+        await SystemSettings.AsNoTracking().SingleOrDefaultAsync(s => s.Id == SystemSetting.SingletonId)
+        ?? new SystemSetting();
+
     /// <summary>全域慣例：所有 DateTime（含 DateTime?）欄位一律以 UTC 讀寫，API 輸出的時間才會帶「Z」</summary>
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
