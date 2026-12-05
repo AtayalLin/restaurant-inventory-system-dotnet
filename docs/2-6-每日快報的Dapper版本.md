@@ -1,8 +1,8 @@
 # PR 2-6：每日營運快報的 Dapper 版本與結果一致性測試
 
-> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](phase2-purchasing-design.md) 第 7、9、10 節
+> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](階段2設計文件.md) 第 7、9、10 節
 > **測試**：261 → **263 個**（整合與單元 254 個＋Playwright E2E 9 個），全部通過（連續執行 3 次結果一致）　**Code Review**：3 輪，修正 11 個問題
-> **Review 流程**：依 [核心檢查清單](review-checklist.md) 逐項檢查，結果在下方「核心檢查」一節
+> **Review 流程**：依 [核心檢查清單](核心檢查清單.md) 逐項檢查，結果在下方「核心檢查」一節
 
 ---
 
@@ -78,7 +78,7 @@ GROUP BY CAST(DATEADD(hour, 8, r.CreatedAt) AS date);
 
 ---
 
-## 核心檢查（依 [核心檢查清單](review-checklist.md)）
+## 核心檢查（依 [核心檢查清單](核心檢查清單.md)）
 
 | # | 項目 | 結果 | 證據 |
 |---|---|---|---|
@@ -151,4 +151,4 @@ GROUP BY CAST(DATEADD(hour, 8, r.CreatedAt) AS date);
 | 事項 | 交給 | 狀態 |
 |---|---|---|
 | 報表索引，附加索引前後的執行計畫與邏輯讀取次數（可以直接用 Dapper 版本的 SQL 在 SSMS 執行） | PR 2-7 | 索引清單在設計文件第 10 節 |
-| 階段 2 合併前，用核心檢查清單把整個專案從頭檢查一次 | 階段 2 收尾 | [核心檢查清單](review-checklist.md) |
+| 階段 2 合併前，用核心檢查清單把整個專案從頭檢查一次 | 階段 2 收尾 | [核心檢查清單](核心檢查清單.md) |

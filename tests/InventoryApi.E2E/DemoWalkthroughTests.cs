@@ -12,7 +12,7 @@ public sealed class DemoFactAttribute : FactAttribute
     public DemoFactAttribute()
     {
         if (Environment.GetEnvironmentVariable("E2E_DEMO") != "1")
-            Skip = "畫面示範：設定環境變數 E2E_DEMO=1 才會執行（見 docs/local-testing.md）";
+            Skip = "畫面示範：設定環境變數 E2E_DEMO=1 才會執行（見 docs/本地測試流程.md）";
     }
 }
 

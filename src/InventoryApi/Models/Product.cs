@@ -5,7 +5,7 @@ namespace InventoryApi.Models;
 
 /// <summary>商品：例如「高麗菜炒肉飯」，透過配方對應到多種食材</summary>
 /// <remarks>
-/// 權限規則（詳見 docs/phase2-purchasing-design.md 3.4 節）：
+/// 權限規則（詳見 docs/階段2設計文件.md 3.4 節）：
 /// - 總部商品：只有老闆能改名稱、配方或刪除；店長只能調整門市售價與上下架，確保各店份量一致
 /// - 店限定商品：店長可以完整管理
 /// </remarks>

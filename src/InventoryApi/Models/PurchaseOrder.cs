@@ -8,7 +8,7 @@ namespace InventoryApi.Models;
 /// <remarks>
 /// 狀態轉換規則集中寫在這個類別的方法裡（Approve、Cancel、BeginRevision），不散落在 Service 或 Controller：
 /// 規則只有一份，而且不需要資料庫就能單元測試（tests/InventoryApi.Tests/PurchaseOrderStateTests.cs）。
-/// 完整狀態圖見 docs/phase2-purchasing-design.md 3.1 節。
+/// 完整狀態圖見 docs/階段2設計文件.md 3.1 節。
 /// </remarks>
 public class PurchaseOrder
 {
