@@ -9,6 +9,8 @@
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
 ![xUnit](https://img.shields.io/badge/tests-264%20passed%20(xUnit%20%2B%20Playwright)-success)
 
+> **技術說明**：每一段程式碼解決什麼問題、問題怎麼被發現與證明、憑什麼說功能完整，請見 **[docs/technical-guide.md](docs/technical-guide.md)**（技術主管、資深與初階工程師各有建議的閱讀路線）。
+
 ## 功能
 
 | API | 說明 | 老闆 | 店長 | 員工 |
@@ -209,7 +211,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 門市比較（全部門市） | 9,539 → **589** |
 
 - 量測的是從 SQL Server 執行計畫快取取出的 **EF Core 實際 SQL**；Dapper 版本的執行計畫與 EF Core 相同
-- 代價也量了：寫入出餐慢約 75%（每筆約多 0.02 ms）、索引多占約 300 MB；老闆偶爾才看的「全部門市食材消耗」因此**刻意不完全涵蓋**
+- 代價也量了：寫入出餐慢約 75%（每筆約多 0.02 ms）、新索引約 310 MB（扣掉被取代的索引，淨增加約 250 MB）；老闆偶爾才看的「全部門市食材消耗」因此**刻意不完全涵蓋**
 - 量測腳本在 [`benchmarks/report-indexes`](benchmarks/report-indexes)，可以重跑
 
 ### 15. Code Review 核心檢查清單
@@ -430,8 +432,9 @@ tests/InventoryApi.Tests/
 tests/InventoryApi.E2E/
 ├─ ApiServerFixture.cs         把 API 當成獨立程式啟動（真實埠號、InventoryDb_E2E 資料庫）
 └─ BusinessFlowTests.cs        Playwright 端對端測試：9 個業務情境
-benchmarks/report-indexes/      報表索引的效能量測（灌入一年的資料、量測查詢與寫入，手動執行）
+benchmarks/report-indexes/      報表索引的效能量測（灌入一年的資料、量測查詢與寫入，手動執行；results/ 是原始量測結果）
 docs/
+├─ technical-guide.md         技術說明：程式碼的作用、驗證方法、功能完整的證據（給技術主管與各階段工程師）
 ├─ phase2-purchasing-design.md 階段 2 設計文件
 ├─ review-checklist.md         Code Review 核心檢查清單（附名詞解釋）
 └─ pull-requests/              各 PR 的說明（背景、設計決策、驗證方式、Code Review 紀錄）
