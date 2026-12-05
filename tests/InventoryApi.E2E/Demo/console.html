@@ -114,7 +114,7 @@
     <h2>全部門市・今天</h2>
     <div class="kpis">
       <div class="kpi"><div class="label">營業額</div><span class="value" id="kpiSales">—</span><span class="unit">元</span><div class="sub" id="kpiSalesSub"></div></div>
-      <div class="kpi"><div class="label">食材成本率</div><span class="value" id="kpiCost">—</span><span class="unit">%</span><div class="sub">食材成本 ÷ 營業額</div></div>
+      <div class="kpi" id="kpiCostCard"><div class="label">食材成本率</div><span class="value" id="kpiCost">—</span><span class="unit">%</span><div class="sub" id="kpiCostSub">食材成本 ÷ 營業額</div></div>
       <div class="kpi"><div class="label">進貨金額</div><span class="value" id="kpiPurchase">—</span><span class="unit">元</span><div class="sub">只算實收</div></div>
       <div class="kpi"><div class="label">庫存價值</div><span class="value" id="kpiValuation">—</span><span class="unit">元</span><div class="sub">庫存 × 單價</div></div>
       <div class="kpi" id="kpiPendingCard"><div class="label">待核准叫貨單</div><span class="value" id="kpiPending">—</span><span class="unit">張</span><div class="sub" id="kpiPendingSub"></div></div>
@@ -126,6 +126,18 @@
     <details><summary>表格檢視（各門市明細）</summary>
       <table><thead><tr><th>門市</th><th>份數</th><th>營業額</th><th>成本率</th><th>進貨</th></tr></thead><tbody id="overview"></tbody></table>
     </details>
+  </section>
+
+  <section id="sec-settings" data-perm="settings.manage">
+    <h2>餐廳設定</h2>
+    <div id="settingsNow" style="font-size:14px">—</div>
+    <div class="row">
+      <div><label for="presetScale">規模</label><select id="presetScale">
+        <option value="SingleStore">單店</option><option value="MultiStore">中型（數家門市）</option><option value="Chain">大型連鎖</option></select></div>
+      <div><label for="presetType">業態</label><select id="presetType">
+        <option value="QuickService">速食</option><option value="Beverage">飲料</option><option value="FullService">正餐</option><option value="Buffet">吃到飽</option></select></div>
+    </div>
+    <button id="applyPreset">套用建議值</button>
   </section>
 
   <section id="sec-pending" data-perm="purchaseOrders.approve">
@@ -196,7 +208,7 @@
 </main>
 
 <script>
-  let me = null, order = null, lastReceiptVersion = null;
+  let me = null, order = null, lastReceiptVersion = null, settings = null;
   const $ = id => document.getElementById(id);
   // 後端回傳的文字（食材、商品、門市名稱、錯誤訊息）一律先跳脫再放進 HTML：名稱是使用者輸入的，
   // 不跳脫的話，名稱裡的 <img onerror=...> 會在別人（例如老闆）的畫面上執行，偷走 Token
@@ -207,7 +219,7 @@
 
   // 角色只決定「首頁擺哪些區塊、順序、配色」；區塊能不能出現由權限決定（見 applyLayout）
   const LAYOUTS = {
-    Owner:   { view: '總部視角・全部門市', sections: ['sec-overview', 'sec-pending', 'sec-order', 'sec-stock'] },
+    Owner:   { view: '總部視角・全部門市', sections: ['sec-overview', 'sec-pending', 'sec-settings', 'sec-order', 'sec-stock'] },
     Manager: { view: '門市管理', sections: ['sec-stock', 'sec-po-create', 'sec-order', 'sec-pending', 'sec-receive', 'sec-report'] },
     Staff:   { view: '現場作業', sections: ['sec-serve', 'sec-receive', 'sec-lowstock', 'sec-stock'] },
   };
@@ -353,7 +365,14 @@
       const sales = rows.reduce((a, r) => a + r.sales, 0), cost = rows.reduce((a, r) => a + r.foodCost, 0);
       countUp($('kpiSales'), sales);
       $('kpiSalesSub').textContent = `${rows.reduce((a, r) => a + r.servings, 0)} 份、${rows.filter(r => r.sales > 0).length} 家門市有營業`;
-      countUp($('kpiCost'), sales > 0 ? cost / sales * 100 : null, n => n.toFixed(1));
+      const costRate = sales > 0 ? cost / sales * 100 : null;
+      countUp($('kpiCost'), costRate, n => n.toFixed(1));
+      // 和老闆設定的目標比較（依規模與業態帶入的建議值，可以自己調整）：超過目標時加上警示
+      const target = settings?.targetFoodCostPercent;
+      const over = costRate != null && target != null && costRate > target;
+      $('kpiCostCard').classList.toggle('attention', over);
+      $('kpiCostSub').innerHTML = target == null ? '食材成本 ÷ 營業額'
+        : `目標 ${target}%` + (over ? '　<span class="badge">⚠ 超過目標</span>' : '');
       countUp($('kpiPurchase'), rows.reduce((a, r) => a + r.purchaseAmount, 0));
       renderStoreBars(rows);
       $('overview').innerHTML = rows.map(s =>
@@ -444,7 +463,27 @@
   };
 
   /** 替畫面上顯示的區塊載入資料（登入與權限更新後都要執行，新出現的區塊才不會是空的） */
+  const SCALE = { SingleStore: '單店', MultiStore: '中型', Chain: '大型連鎖' };
+  const TYPE = { QuickService: '速食', Beverage: '飲料', FullService: '正餐', Buffet: '吃到飽' };
+  const FIELD = { ownerCanCreatePurchaseOrders: '老闆可以建單', reportingPeriod: '報表期間', periodAnchorDate: '13 期起始日',
+                  targetFoodCostPercent: '食材成本率目標', targetLaborCostPercent: '人事成本率目標' };
+
+  /** 系統設定（所有登入者都看得到）：規模、業態、目標值；老闆的設定區塊顯示目前的值與已自訂的項目 */
+  async function loadSettings() {
+    const { status, data } = await api('GET', '/api/settings');
+    if (status !== 200) { settings = null; return; }   // 失敗時不沿用上一個人的設定
+    settings = data;
+    $('settingsNow').innerHTML =
+      `<b>${SCALE[data.scale] || esc(data.scale)}・${TYPE[data.businessType] || esc(data.businessType)}</b>　` +
+      `報表期間：${data.reportingPeriod === 'CalendarMonth' ? '自然月' : '13 期'}<br>` +
+      `目標：食材 ${data.targetFoodCostPercent}%＋人事 ${data.targetLaborCostPercent}%＝主要成本 ${data.targetPrimeCostPercent}%<br>` +
+      `老闆可以建單：${data.ownerCanCreatePurchaseOrders ? '是' : '否（日常叫貨與收貨交給門市）'}` +
+      (data.customizations.length ? `<br>已自訂：${data.customizations.map(f => esc(FIELD[f] || f)).join('、')}` : '<br>全部使用建議值');
+    $('presetScale').value = data.scale; $('presetType').value = data.businessType;
+  }
+
   async function loadAll() {
+    await loadSettings();
     await loadStock(); await loadProducts(); await loadOverview(); await loadPending(); await loadReceivable(); await loadLowStock();
   }
 
@@ -455,15 +494,22 @@
       `<tr><td>${esc(r.name)}</td><td class="low">${r.stock}</td><td>${r.safetyStock}</td></tr>`).join('') || '<tr><td colspan="3">目前都夠</td></tr>';
   }
 
-  /** 重新查詢權限（/api/auth/me 依目前的系統設定計算）：老闆改了設定，畫面不用重新登入就會更新 */
+  /**
+   * 重新查詢權限與設定（/api/auth/me 依目前的系統設定計算）：老闆在別的分頁改了設定，畫面不用重新登入就會更新。
+   * 權限變了就重新排版、載入全部區塊；只有目標值變了，重新算儀表板的「超過目標」
+   */
   async function refreshPermissions() {
-    if (!me) return;
+    if (!me) return false;
     const { status, data } = await api('GET', '/api/auth/me');
-    if (status === 200 && data.permissions.join() !== me.permissions.join()) {
+    if (status !== 200) return false;   // 例如 Token 過期：不再接著送一定會失敗的請求
+    if (data.permissions.join() !== me.permissions.join()) {
       me.permissions = data.permissions; applyLayout(); message('權限已更新', true);
       await loadAll();
       return true;
     }
+    const oldTarget = settings?.targetFoodCostPercent;
+    await loadSettings();
+    if (settings?.targetFoodCostPercent !== oldTarget) await loadOverview();   // 目標值沒變就不重畫儀表板
     return false;
   }
   window.addEventListener('focus', refreshPermissions);
@@ -485,6 +531,14 @@
   };
 
   $('approvePo').onclick = () => approve(order);
+
+  $('applyPreset').onclick = async () => {
+    const { status, data } = await api('POST', '/api/settings/preset', { scale: $('presetScale').value, businessType: $('presetType').value });
+    if (status !== 200) { message(`套用失敗（${status}）：${data?.title ?? ''}`, false); return; }
+    message(`已套用「${SCALE[data.scale]}・${TYPE[data.businessType]}」的建議值`, true);
+    // 設定會改變權限（例如大型連鎖的老闆不再叫貨、收貨）與目標值：重新查詢權限與設定，更新畫面
+    await refreshPermissions();
+  };
 
   async function receive(rowVersion) {
     const rejected = Number($('rejected').value);

@@ -64,6 +64,9 @@ public class DemoWalkthroughTests(ApiServerFixture server, ITestOutputHelper out
         await RouteToApiAsync(context);
 
         _page = await context.NewPageAsync();
+        var failed = false;
+        try
+        {
         await _page.GotoAsync(DemoOrigin + "/");
         await _page.Mouse.MoveAsync(_mouseX, _mouseY);
 
@@ -124,6 +127,8 @@ public class DemoWalkthroughTests(ApiServerFixture server, ITestOutputHelper out
         await Expect(_page.Locator("#kpiPending")).ToHaveTextAsync("1");
         await Expect(_page.Locator("#kpiPendingCard")).ToHaveClassAsync("kpi attention");
         await Expect(_page.Locator("#storeBars")).ToContainTextAsync("高雄總店");
+        await Expect(_page.Locator("#kpiCostSub")).ToContainTextAsync("目標 30%");             // 正餐的建議值
+        await Expect(_page.Locator("#kpiCostCard")).ToHaveClassAsync("kpi attention");      // 36.9% 超過目標
         await Expect(_page.Locator("#overview")).ToContainTextAsync("240");      // 表格檢視（圖表的文字版）
         await Expect(_page.Locator("#sec-serve")).ToBeHiddenAsync();   // 總部的首頁不放出餐
         await PauseAsync(2500);
@@ -186,11 +191,70 @@ public class DemoWalkthroughTests(ApiServerFixture server, ITestOutputHelper out
         await Expect(_page.Locator("#sec-log")).ToContainTextAsync("daily-summary?from=2026-01-01&to=2026-01-01 → 403");
         await PauseAsync(3000);
 
+        // ---------- 7. 餐廳規模與業態（PR 2-9） ----------
+        await StepAsync("步驟 13：老闆把餐廳設定改成「大型連鎖・速食」：總部不再自己叫貨與收貨（權限 22 → 20 項），食材成本率目標變成速食的 29%");
+        await LoginAsync("boss");
+        await Expect(_page.Locator("#settingsNow")).ToContainTextAsync("單店・正餐");
+        await SelectAsync("#presetScale", "大型連鎖");
+        await SelectAsync("#presetType", "速食");
+        await ClickAsync("#applyPreset");
+        await Expect(_page.Locator("#settingsNow")).ToContainTextAsync("大型連鎖・速食");
+        await Expect(_page.Locator("#perms")).ToContainTextAsync("權限 20 項");
+        await Expect(_page.Locator("#kpiCostSub")).ToContainTextAsync("目標 29%");
+        await PauseAsync(3500);
+
         await StepAsync("示範結束：三種身分的畫面由後端的權限清單決定；每一步都有斷言，結果不對這個測試就會失敗", 4000);
 
-        var videoPath = await _page.Video!.PathAsync();
-        await context.CloseAsync();   // 關閉後錄影檔才會寫完
-        output.WriteLine($"錄影檔：{videoPath}");
+        }
+        catch
+        {
+            failed = true;
+            throw;
+        }
+        finally
+        {
+            // 先還原系統設定（最重要：不還原會影響之後的 E2E 測試），再收尾錄影；
+            // 收尾放在巢狀的 finally：還原丟出例外時，錄影一樣會關閉、寫完
+            try
+            {
+                await RestoreSettingsAsync(failed);
+            }
+            finally
+            {
+                try
+                {
+                    // 關閉頁面後錄影檔才會寫完，失敗時也能看錄影找原因
+                    var videoPath = await _page.Video!.PathAsync();
+                    await context.CloseAsync();
+                    output.WriteLine($"錄影檔：{videoPath}");
+                }
+                catch (Exception ex) when (failed)
+                {
+                    output.WriteLine($"（示範已失敗）收尾錄影時也發生錯誤：{ex.Message}");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 示範改過系統設定：改回預設（單店・正餐），和其他 E2E 測試一起執行時才不會影響它們。
+    /// 示範本身已經失敗時，還原失敗只記錄下來，不蓋掉原本的失敗原因
+    /// </summary>
+    private async Task RestoreSettingsAsync(bool demoFailed)
+    {
+        try
+        {
+            await using var boss = await server.LoginAsAsync("boss");
+            var restore = await boss.PostAsync("/api/settings/preset",
+                new() { DataObject = new { scale = "SingleStore", businessType = "FullService" } });
+            var period = await boss.PutAsync("/api/settings", new() { DataObject = new { reportingPeriod = "CalendarMonth" } });
+            if (!restore.Ok || !period.Ok)
+                throw new InvalidOperationException($"還原系統設定失敗：{restore.Status}／{period.Status}");
+        }
+        catch (Exception ex) when (demoFailed)
+        {
+            output.WriteLine($"（示範已失敗）還原系統設定時也發生錯誤：{ex.Message}");
+        }
     }
 
     // ==================== 操作畫面的小工具：全部放慢、游標移動看得到 ====================
