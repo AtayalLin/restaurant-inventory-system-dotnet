@@ -83,7 +83,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 .HasConstraintName(FkServeRecordProduct);
             record.HasOne<Store>().WithMany().HasForeignKey(r => r.StoreId).OnDelete(DeleteBehavior.Restrict);
 
-            // ---------- 報表索引（PR 2-7，加索引前後的執行計畫比較見 docs/pull-requests/2-7-report-indexes.md） ----------
+            // ---------- 報表索引（PR 2-7，加索引前後的執行計畫比較見 docs/2-7-report-indexes.md） ----------
             // 單一門市的報表（每日快報、商品排行）：依「門市＋時間範圍」直接找到需要的資料（Index Seek），不掃描整張表。
             // INCLUDE 把報表要用的欄位一起放進索引（涵蓋索引），不必再回到資料表讀取每一筆。
             // 這個索引以 StoreId 開頭，也取代了原本外鍵用的 StoreId 索引（EF Core 不會再另外建立）

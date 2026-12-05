@@ -1,6 +1,6 @@
 # PR 2-2：叫貨單（建立、修改、核准、取消）與最低訂購量
 
-> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](../phase2-purchasing-design.md) 3.1、3.5 節
+> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](phase2-purchasing-design.md) 3.1、3.5 節
 > **測試**：53 → **102 個**，全部通過（連續執行 3 次結果一致）　**Code Review**：4 輪，修正 12 個問題
 
 ---
@@ -58,10 +58,10 @@
 
 ### 建議閱讀順序
 
-1. [`Models/PurchaseOrder.cs`](../../src/InventoryApi/Models/PurchaseOrder.cs)：狀態轉換規則（`Approve`、`Cancel`、`BeginRevision`）
-2. [`Services/PurchaseOrderService.cs`](../../src/InventoryApi/Services/PurchaseOrderService.cs)：品項驗證、最低訂購量、版本號比對、寫入
-3. [`Controllers/PurchaseOrdersController.cs`](../../src/InventoryApi/Controllers/PurchaseOrdersController.cs)：角色限制與 HTTP 轉換
-4. [`tests/.../PurchaseOrderStateTests.cs`](../../tests/InventoryApi.Tests/PurchaseOrderStateTests.cs)：不需要資料庫的狀態轉換測試
+1. [`Models/PurchaseOrder.cs`](../src/InventoryApi/Models/PurchaseOrder.cs)：狀態轉換規則（`Approve`、`Cancel`、`BeginRevision`）
+2. [`Services/PurchaseOrderService.cs`](../src/InventoryApi/Services/PurchaseOrderService.cs)：品項驗證、最低訂購量、版本號比對、寫入
+3. [`Controllers/PurchaseOrdersController.cs`](../src/InventoryApi/Controllers/PurchaseOrdersController.cs)：角色限制與 HTTP 轉換
+4. [`tests/.../PurchaseOrderStateTests.cs`](../tests/InventoryApi.Tests/PurchaseOrderStateTests.cs)：不需要資料庫的狀態轉換測試
 
 ---
 
@@ -131,7 +131,7 @@
 15. 核准已取消的單 → 409
 16. 依狀態篩選，只列出已取消的單
 
-驗證結束後已清除測試資料。這些情境也收錄在 [`InventoryApi.http`](../../src/InventoryApi/InventoryApi.http) 第 22～26 個請求。
+驗證結束後已清除測試資料。這些情境也收錄在 [`InventoryApi.http`](../src/InventoryApi/InventoryApi.http) 第 22～26 個請求。
 
 ---
 

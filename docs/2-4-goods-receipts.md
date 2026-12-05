@@ -1,6 +1,6 @@
 # PR 2-4：收貨入庫、拒收與短收結案
 
-> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](../phase2-purchasing-design.md) 3.1、3.3 節
+> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](phase2-purchasing-design.md) 3.1、3.3 節
 > **測試**：188 → **229 個**（整合與單元 222 個＋Playwright E2E 7 個），全部通過（連續執行 3 次結果一致）　**Code Review**：4 輪，修正 15 個問題
 
 ---
@@ -73,9 +73,9 @@
 
 ### 建議閱讀順序
 
-1. [`Models/PurchaseOrder.cs`](../../src/InventoryApi/Models/PurchaseOrder.cs) 的 `CheckCanReceive`、`MaxReceivableQty`、`RefreshReceiptStatus`、`Close`：收貨的狀態規則（單元測試涵蓋）
-2. [`Services/GoodsReceiptService.cs`](../../src/InventoryApi/Services/GoodsReceiptService.cs)：驗證、超收檢查、交易中的寫入順序與原子更新
-3. [`tests/InventoryApi.Tests/GoodsReceiptTests.cs`](../../tests/InventoryApi.Tests/GoodsReceiptTests.cs) 的「同時送出兩次收貨」：為什麼要強制更新叫貨單這一列
+1. [`Models/PurchaseOrder.cs`](../src/InventoryApi/Models/PurchaseOrder.cs) 的 `CheckCanReceive`、`MaxReceivableQty`、`RefreshReceiptStatus`、`Close`：收貨的狀態規則（單元測試涵蓋）
+2. [`Services/GoodsReceiptService.cs`](../src/InventoryApi/Services/GoodsReceiptService.cs)：驗證、超收檢查、交易中的寫入順序與原子更新
+3. [`tests/InventoryApi.Tests/GoodsReceiptTests.cs`](../tests/InventoryApi.Tests/GoodsReceiptTests.cs) 的「同時送出兩次收貨」：為什麼要強制更新叫貨單這一列
 
 ---
 
@@ -133,7 +133,7 @@
 
 ### 3. Playwright E2E 與 `.http`
 
-E2E 新增「收貨入庫」情境（共 7 個情境）；[`InventoryApi.http`](../../src/InventoryApi/InventoryApi.http) 第 38～42 個請求可以手動操作同樣的流程（含連按兩次回 409）。
+E2E 新增「收貨入庫」情境（共 7 個情境）；[`InventoryApi.http`](../src/InventoryApi/InventoryApi.http) 第 38～42 個請求可以手動操作同樣的流程（含連按兩次回 409）。
 
 ```bash
 dotnet test   # 整合測試與 E2E 一起執行（需要先啟動 Docker 的 SQL Server）

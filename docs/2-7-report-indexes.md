@@ -1,8 +1,8 @@
 # PR 2-7：報表索引與加索引前後的效能比較
 
-> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](../phase2-purchasing-design.md) 第 7、10、11 節
+> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](phase2-purchasing-design.md) 第 7、10、11 節
 > **測試**：263 → **264 個**（整合與單元 255 個＋Playwright E2E 9 個），全部通過　**Code Review**：3 輪
-> **Review 流程**：依 [核心檢查清單](../review-checklist.md) 逐項檢查，結果在下方「核心檢查」一節
+> **Review 流程**：依 [核心檢查清單](review-checklist.md) 逐項檢查，結果在下方「核心檢查」一節
 
 ---
 
@@ -12,7 +12,7 @@
 - 用一個**中型連鎖一整年**的資料量量測：20 家門市、出餐紀錄 **110 萬筆**、庫存異動 **336 萬筆**。
 - 店長最常看的單一門市報表，讀取的資料頁從 **9,539 頁降到 40 頁**（約 1/240），CPU 時間從 206 ms 降到 7 ms。
 - 量測的 SQL 是從 SQL Server 的執行計畫快取取出的 **EF Core 實際送出的 SQL**，不是自己另外寫的。
-- 代價也量了：寫入出餐紀錄慢約 75%（每筆出餐約多 0.02 ms），新索引約 310 MB（扣掉被取代的索引，淨增加約 250 MB）。原始量測結果在 [`benchmarks/report-indexes/results`](../../benchmarks/report-indexes/results)。
+- 代價也量了：寫入出餐紀錄慢約 75%（每筆出餐約多 0.02 ms），新索引約 310 MB（扣掉被取代的索引，淨增加約 250 MB）。原始量測結果：[加索引前](report-indexes-benchmark-before.md)、[加索引後](report-indexes-benchmark-after.md)、[寫入成本](report-indexes-benchmark-writes.md)、[索引大小](report-indexes-benchmark-index-sizes.md)。
 - **有一個查詢刻意不完全涵蓋**（老闆看全部門市的食材消耗），理由與數字寫在下方。
 
 ---
@@ -25,7 +25,7 @@
 | 出餐紀錄與庫存異動只會一直增加 | 資料量越大，報表越慢；連鎖規模下一年就有數百萬筆 |
 | 「加了索引應該會比較快」不夠 | 要有加索引前後的**邏輯讀取次數與執行計畫**，也要知道寫入與空間的代價，才能判斷值不值得 |
 
-**規模假設**（中型連鎖，數字寫在 [`01-seed.sql`](../../benchmarks/report-indexes/01-seed.sql) 開頭）：
+**規模假設**（中型連鎖，數字寫在 [`01-seed.sql`](../benchmarks/report-indexes/01-seed.sql) 開頭）：
 
 | 項目 | 數量 |
 |---|---|
@@ -63,10 +63,10 @@
 |---|---|
 | `Data/AppDbContext.cs` | 6 個索引的設定，每個都寫明給哪些報表用 |
 | `Migrations/20261204034000_AddReportIndexes.cs` | 遷移：移除兩個被取代的外鍵索引、重建兩個加上 INCLUDE 的索引、建立新索引 |
-| [`benchmarks/report-indexes/01-seed.sql`](../../benchmarks/report-indexes/01-seed.sql) | 灌入上面規模的測試資料（固定公式，沒有亂數，每次結果相同） |
-| [`benchmarks/report-indexes/02-queries.sql`](../../benchmarks/report-indexes/02-queries.sql) | 10 段報表查詢（EF Core 實際的 SQL＋Dapper 版本），開啟 `STATISTICS IO / TIME / XML` |
-| [`benchmarks/report-indexes/03-writes.sql`](../../benchmarks/report-indexes/03-writes.sql) | 寫入成本：在交易中寫入 5 萬筆出餐與 15 萬筆異動，量完回滾 |
-| [`benchmarks/report-indexes/run.py`](../../benchmarks/report-indexes/run.py) | 執行查詢兩次（第一次暖機），整理成下方的表格 |
+| [`benchmarks/report-indexes/01-seed.sql`](../benchmarks/report-indexes/01-seed.sql) | 灌入上面規模的測試資料（固定公式，沒有亂數，每次結果相同） |
+| [`benchmarks/report-indexes/02-queries.sql`](../benchmarks/report-indexes/02-queries.sql) | 10 段報表查詢（EF Core 實際的 SQL＋Dapper 版本），開啟 `STATISTICS IO / TIME / XML` |
+| [`benchmarks/report-indexes/03-writes.sql`](../benchmarks/report-indexes/03-writes.sql) | 寫入成本：在交易中寫入 5 萬筆出餐與 15 萬筆異動，量完回滾 |
+| [`benchmarks/report-indexes/run.py`](../benchmarks/report-indexes/run.py) | 執行查詢兩次（第一次暖機），整理成下方的表格 |
 | `tests/.../ReportTests.cs` | 新增「食材超過 2100 項」的測試（見 Code Review 紀錄） |
 
 三個 SQL 腳本開頭都會檢查目前的資料庫是不是 `InventoryDb_Bench`，連錯資料庫會直接中止，不會把百萬筆資料灌進開發資料庫。
@@ -158,7 +158,7 @@
 
 ---
 
-## 核心檢查（依 [核心檢查清單](../review-checklist.md)）
+## 核心檢查（依 [核心檢查清單](review-checklist.md)）
 
 | # | 項目 | 結果 | 證據 |
 |---|---|---|---|
@@ -247,5 +247,5 @@ python -X utf8 benchmarks/report-indexes/run.py > after.md
 
 | 事項 | 交給 | 狀態 |
 |---|---|---|
-| 階段 2 合併前，用核心檢查清單把整個專案從頭檢查一次 | 階段 2 收尾 | [核心檢查清單](../review-checklist.md) |
+| 階段 2 合併前，用核心檢查清單把整個專案從頭檢查一次 | 階段 2 收尾 | [核心檢查清單](review-checklist.md) |
 | 全部門市食材消耗的每日彙總表 | 後續（真的變慢時） | 設計文件第 11 節 |

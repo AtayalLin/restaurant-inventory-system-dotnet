@@ -1,6 +1,6 @@
 # PR 2-3：核准規則、系統設定與 Playwright 端對端測試
 
-> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](../phase2-purchasing-design.md) 3.2、3.7 節
+> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](phase2-purchasing-design.md) 3.2、3.7 節
 > **測試**：102 → **152 個**（整合與單元 147 個＋Playwright E2E 5 個），全部通過（連續執行 3 次結果一致）　**Code Review**：4 輪，修正 22 個問題
 
 ---
@@ -79,11 +79,11 @@
 
 ### 建議閱讀順序
 
-1. [`Services/ApprovalPolicyEvaluator.cs`](../../src/InventoryApi/Services/ApprovalPolicyEvaluator.cs)：核准層級的判斷規則（純邏輯，不需要資料庫）
-2. [`Services/PurchaseOrderService.cs`](../../src/InventoryApi/Services/PurchaseOrderService.cs) 的 `DecideApprovalAsync`：本週累計、門市鎖
-3. [`Data/StoreLock.cs`](../../src/InventoryApi/Data/StoreLock.cs)：`sp_getapplock` 門市鎖
-4. [`Services/ApprovalPolicyService.cs`](../../src/InventoryApi/Services/ApprovalPolicyService.cs)：規則的新增、修改、刪除與衝突檢查
-5. [`tests/InventoryApi.E2E/BusinessFlowTests.cs`](../../tests/InventoryApi.E2E/BusinessFlowTests.cs)：5 個業務情境，最快理解這個 PR 做了什麼
+1. [`Services/ApprovalPolicyEvaluator.cs`](../src/InventoryApi/Services/ApprovalPolicyEvaluator.cs)：核准層級的判斷規則（純邏輯，不需要資料庫）
+2. [`Services/PurchaseOrderService.cs`](../src/InventoryApi/Services/PurchaseOrderService.cs) 的 `DecideApprovalAsync`：本週累計、門市鎖
+3. [`Data/StoreLock.cs`](../src/InventoryApi/Data/StoreLock.cs)：`sp_getapplock` 門市鎖
+4. [`Services/ApprovalPolicyService.cs`](../src/InventoryApi/Services/ApprovalPolicyService.cs)：規則的新增、修改、刪除與衝突檢查
+5. [`tests/InventoryApi.E2E/BusinessFlowTests.cs`](../tests/InventoryApi.E2E/BusinessFlowTests.cs)：5 個業務情境，最快理解這個 PR 做了什麼
 
 ---
 
@@ -148,7 +148,7 @@
 4. 總部建立商品 → 店長出餐 → 有出餐紀錄不能刪除 → 下架後不能出餐
 5. 員工可以查看叫貨單，但看不到金額與核准理由
 
-和整合測試（`WebApplicationFactory`，在同一個程序內）的差別：E2E 會經過真正的 Kestrel、真正的設定讀取與啟動流程，能抓到「測試都過了，實際啟動卻失敗」的問題。這些情境也收錄在 [`InventoryApi.http`](../../src/InventoryApi/InventoryApi.http) 第 27～31 個請求。Vue 前端完成後（階段 3），再加上瀏覽器畫面的測試。
+和整合測試（`WebApplicationFactory`，在同一個程序內）的差別：E2E 會經過真正的 Kestrel、真正的設定讀取與啟動流程，能抓到「測試都過了，實際啟動卻失敗」的問題。這些情境也收錄在 [`InventoryApi.http`](../src/InventoryApi/InventoryApi.http) 第 27～31 個請求。Vue 前端完成後（階段 3），再加上瀏覽器畫面的測試。
 
 ```bash
 dotnet test   # 整合測試與 E2E 一起執行（需要先啟動 Docker 的 SQL Server）

@@ -6,7 +6,7 @@
 > 3. 憑什麼說功能是完整、正確的？
 >
 > **最後更新**：2026-12-05（階段 2 全部完成：PR 2-1～2-8）
-> **相關文件**：[README](../README.md)（功能與快速開始）、[本地測試流程](local-testing.md)（密碼產生、設定、畫面示範）、[階段 2 設計文件](phase2-purchasing-design.md)（業務規則與設計決策）、[核心檢查清單](review-checklist.md)、[各 PR 說明](pull-requests/)
+> **相關文件**：[README](../README.md)（功能與快速開始）、[本地測試流程](local-testing.md)（密碼產生、設定、畫面示範）、[階段 2 設計文件](phase2-purchasing-design.md)（業務規則與設計決策）、[核心檢查清單](review-checklist.md)、[各 PR 說明](../README.md#開發中階段-2-叫貨進貨與報表)（`docs/2-*.md`）
 
 ---
 
@@ -376,7 +376,7 @@ SQL Server
 
 **代價也量了**：寫入出餐慢約 75%（每筆約多 0.02 ms）、新索引約 310 MB（淨增加約 250 MB）。「全部門市的食材消耗」因此**刻意不完全涵蓋**：再加一個索引要多 180 MB、拖慢每一次出餐，只為了老闆偶爾看的報表。
 
-原始量測結果在 [benchmarks/report-indexes/results](../benchmarks/report-indexes/results)，腳本可以重跑。詳細分析見 [PR 2-7 說明](pull-requests/2-7-report-indexes.md)。
+原始量測結果：[加索引前](report-indexes-benchmark-before.md)、[加索引後](report-indexes-benchmark-after.md)、[寫入成本](report-indexes-benchmark-writes.md)、[索引大小](report-indexes-benchmark-index-sizes.md)；腳本在 [benchmarks/report-indexes](../benchmarks/report-indexes)，可以重跑。詳細分析見 [PR 2-7 說明](2-7-report-indexes.md)。
 
 ---
 
@@ -486,23 +486,23 @@ SQL Server
 
 | PR | 內容 | 輪數 | 修正 |
 |---|---|---:|---:|
-| [2-1](pull-requests/2-1-product-management.md) | 商品與配方 | 7 | 24 |
-| [2-2](pull-requests/2-2-purchase-orders.md) | 叫貨單 | 4 | 12 |
-| [2-3](pull-requests/2-3-approval-policies.md) | 核准規則 | 4 | 22 |
-| [2-3b](pull-requests/2-3b-stock-levels.md) | 庫存標準量 | 4 | 15 |
-| [2-4](pull-requests/2-4-goods-receipts.md) | 收貨入庫 | 4 | 15 |
-| [2-5](pull-requests/2-5-reports.md) | 營運報表 | 5 | 16 |
-| [2-5b](pull-requests/2-5b-chain-reports.md) | 連鎖總部報表 | 4 | 15 |
-| [2-6](pull-requests/2-6-dapper-report.md) | Dapper 對照 | 3 | 11 |
-| [2-7](pull-requests/2-7-report-indexes.md) | 報表索引 | 3 | 11 |
-| [2-8](pull-requests/2-8-role-based-ui.md) | 權限清單與依身分的畫面 | 3 | 16 |
+| [2-1](2-1-product-management.md) | 商品與配方 | 7 | 24 |
+| [2-2](2-2-purchase-orders.md) | 叫貨單 | 4 | 12 |
+| [2-3](2-3-approval-policies.md) | 核准規則 | 4 | 22 |
+| [2-3b](2-3b-stock-levels.md) | 庫存標準量 | 4 | 15 |
+| [2-4](2-4-goods-receipts.md) | 收貨入庫 | 4 | 15 |
+| [2-5](2-5-reports.md) | 營運報表 | 5 | 16 |
+| [2-5b](2-5b-chain-reports.md) | 連鎖總部報表 | 4 | 15 |
+| [2-6](2-6-dapper-report.md) | Dapper 對照 | 3 | 11 |
+| [2-7](2-7-report-indexes.md) | 報表索引 | 3 | 11 |
+| [2-8](2-8-role-based-ui.md) | 權限清單與依身分的畫面 | 3 | 16 |
 | **合計** | | **41** | **157** |
 
 反覆出現的問題整理成 [核心檢查清單](review-checklist.md)（A～F 六類、40 項），之後每個 PR 逐項檢查並附證據。
 
 ### 8.4 階段 2 收尾：全專案檢查（2026-12-05）
 
-合併到 main 之前，用核心檢查清單把**整個專案**（不只 PR 改到的程式）檢查一次。以下是 PR 2-8 之前的檢查紀錄（當時 264 個測試）；PR 2-8 的檢查結果在它的 [PR 說明](pull-requests/2-8-role-based-ui.md)「核心檢查」一節：
+合併到 main 之前，用核心檢查清單把**整個專案**（不只 PR 改到的程式）檢查一次。以下是 PR 2-8 之前的檢查紀錄（當時 264 個測試）；PR 2-8 的檢查結果在它的 [PR 說明](2-8-role-based-ui.md)「核心檢查」一節：
 
 | 項目 | 結果 | 證據 |
 |---|---|---|
@@ -533,7 +533,7 @@ SQL Server
 | 399 個自動測試與它們的測試資料 | `tests/` | 測試資料寫在測試程式裡（每個測試建立自己的門市），`dotnet test` 一鍵重跑 |
 | 一致性測試的固定亂數種子 | [ReportEngineConsistencyTests.cs](../tests/InventoryApi.Tests/ReportEngineConsistencyTests.cs) | 大量隨機資料，但每次都一樣，失敗可以重現 |
 | 效能測試的資料產生腳本 | [benchmarks/report-indexes/01-seed.sql](../benchmarks/report-indexes/01-seed.sql) | 用固定公式產生 400 萬筆資料，約 1 分鐘，結果每次相同 |
-| **效能量測的原始結果** | [benchmarks/report-indexes/results](../benchmarks/report-indexes/results) | 加索引前後的讀取次數、執行計畫、寫入時間、索引大小。審查者不必重建 2.6 GB 的資料就能查證文件中的數字 |
+| **效能量測的原始結果** | [加索引前](report-indexes-benchmark-before.md)、[加索引後](report-indexes-benchmark-after.md)、[寫入成本](report-indexes-benchmark-writes.md)、[索引大小](report-indexes-benchmark-index-sizes.md) | 加索引前後的讀取次數、執行計畫、寫入時間、索引大小。審查者不必重建 2.6 GB 的資料就能查證文件中的數字 |
 | 手動測試的請求範例 | [InventoryApi.http](../src/InventoryApi/InventoryApi.http) | 66 個請求，照順序執行就能看到每條業務規則的效果 |
 
 ### 移除（2026-12-05）
@@ -564,7 +564,7 @@ dotnet ef migrations has-pending-model-changes --project src/InventoryApi
 dotnet run --project src/InventoryApi
 ```
 
-首次設定（密碼產生、`.env`、User Secrets、JWT 金鑰）與 Playwright 畫面示範，見 **[本地測試流程](local-testing.md)**。重跑效能量測見 [PR 2-7 說明](pull-requests/2-7-report-indexes.md#2-重跑效能量測)。
+首次設定（密碼產生、`.env`、User Secrets、JWT 金鑰）與 Playwright 畫面示範，見 **[本地測試流程](local-testing.md)**。重跑效能量測見 [PR 2-7 說明](2-7-report-indexes.md#2-重跑效能量測)。
 
 ---
 

@@ -1,6 +1,6 @@
 # PR 2-1：商品與配方管理、食材單價、出餐紀錄
 
-> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](../phase2-purchasing-design.md) 3.4 節
+> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](phase2-purchasing-design.md) 3.4 節
 > **測試**：18 → **53 個**，全部通過（連續執行 3 次結果一致）　**Code Review**：7 輪，修正 24 個問題
 
 ---
@@ -53,10 +53,10 @@
 
 ### 建議閱讀順序
 
-1. [`Services/ProductService.cs`](../../src/InventoryApi/Services/ProductService.cs)：所有商品規則。權限邊界集中在 `CanChangeDefinition`，資料庫錯誤的轉換集中在 `TrySaveAsync`
-2. [`Controllers/ProductsController.cs`](../../src/InventoryApi/Controllers/ProductsController.cs)：只負責「從 Token 取得門市 → 呼叫 Service → 把結果轉成 HTTP 狀態碼」
-3. [`Data/DbErrors.cs`](../../src/InventoryApi/Data/DbErrors.cs)：依約束名稱辨識資料庫錯誤
-4. [`tests/.../RaceConditionTests.cs`](../../tests/InventoryApi.Tests/RaceConditionTests.cs)：如何穩定重現競態
+1. [`Services/ProductService.cs`](../src/InventoryApi/Services/ProductService.cs)：所有商品規則。權限邊界集中在 `CanChangeDefinition`，資料庫錯誤的轉換集中在 `TrySaveAsync`
+2. [`Controllers/ProductsController.cs`](../src/InventoryApi/Controllers/ProductsController.cs)：只負責「從 Token 取得門市 → 呼叫 Service → 把結果轉成 HTTP 狀態碼」
+3. [`Data/DbErrors.cs`](../src/InventoryApi/Data/DbErrors.cs)：依約束名稱辨識資料庫錯誤
+4. [`tests/.../RaceConditionTests.cs`](../tests/InventoryApi.Tests/RaceConditionTests.cs)：如何穩定重現競態
 
 ---
 
@@ -114,7 +114,7 @@
 
 驗證結束後已清除測試資料，開發資料庫恢復原狀。
 
-這些情境也收錄在 [`InventoryApi.http`](../../src/InventoryApi/InventoryApi.http) 第 13～21 個請求，每個都註明預期結果，可以照著重現。
+這些情境也收錄在 [`InventoryApi.http`](../src/InventoryApi/InventoryApi.http) 第 13～21 個請求，每個都註明預期結果，可以照著重現。
 
 ---
 

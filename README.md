@@ -201,7 +201,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ### 14. 報表索引：用一年的資料量實測
 
-替報表加上 6 個涵蓋索引，用中型連鎖一整年的資料（20 家門市、出餐紀錄 110 萬筆、庫存異動 336 萬筆）比較加索引前後（[PR 說明](docs/pull-requests/2-7-report-indexes.md)）：
+替報表加上 6 個涵蓋索引，用中型連鎖一整年的資料（20 家門市、出餐紀錄 110 萬筆、庫存異動 336 萬筆）比較加索引前後（[PR 說明](docs/2-7-report-indexes.md)）：
 
 | 查詢 | 讀取的資料頁（加索引前 → 後） |
 |---|---|
@@ -216,7 +216,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ### 15. 權限清單：三種身分的畫面一眼就分得出來
 
-登入與 `GET /api/auth/me` 回傳**權限清單**（老闆 22 項、店長 17 項、員工 6 項），前端依此決定顯示哪些區塊與按鈕（[PR 說明](docs/pull-requests/2-8-role-based-ui.md)）：
+登入與 `GET /api/auth/me` 回傳**權限清單**（老闆 22 項、店長 17 項、員工 6 項），前端依此決定顯示哪些區塊與按鈕（[PR 說明](docs/2-8-role-based-ui.md)）：
 
 | | 老闆 | 店長 | 店員 |
 |---|---|---|---|
@@ -236,16 +236,16 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 | PR | 內容 | 狀態 |
 |---|---|---|
-| 2-1 | 商品與配方管理、食材單價、出餐紀錄（[PR 說明](docs/pull-requests/2-1-product-management.md)） | ✅ 完成 |
-| 2-2 | 叫貨單：建立、修改、核准、取消、狀態機、最低訂購量（[PR 說明](docs/pull-requests/2-2-purchase-orders.md)） | ✅ 完成 |
-| 2-3 | 核准規則：金額上限、防拆單、活動規則一次套用多家門市；店長在規則內自行核准，超出轉給老闆；Playwright E2E（[PR 說明](docs/pull-requests/2-3-approval-policies.md)） | ✅ 完成 |
-| 2-3b | 庫存標準量：最大庫存量、庫存活動（一次調整多項食材）、建議叫貨量、修改紀錄（[PR 說明](docs/pull-requests/2-3b-stock-levels.md)） | ✅ 完成 |
-| 2-4 | 收貨入庫：分次收貨、拒收與原因、短收結案、超收容差（[PR 說明](docs/pull-requests/2-4-goods-receipts.md)） | ✅ 完成 |
-| 2-5 | 營運報表：每日快報、商品排行、食材消耗、低庫存；成本快照（[PR 說明](docs/pull-requests/2-5-reports.md)） | ✅ 完成 |
-| 2-5b | 連鎖總部報表：門市比較、庫存價值、收貨稽核、拆單標記（[PR 說明](docs/pull-requests/2-5b-chain-reports.md)） | ✅ 完成 |
-| 2-6 | 每日營運快報的 Dapper 版本與結果一致性測試（[PR 說明](docs/pull-requests/2-6-dapper-report.md)） | ✅ 完成 |
-| 2-7 | 報表索引：加索引前後的讀取次數、執行計畫、寫入成本與空間實測（[PR 說明](docs/pull-requests/2-7-report-indexes.md)） | ✅ 完成 |
-| 2-8 | 權限清單與依身分不同的畫面（老闆儀表板、店長管理、店員現場作業）（[PR 說明](docs/pull-requests/2-8-role-based-ui.md)） | ✅ 完成 |
+| 2-1 | 商品與配方管理、食材單價、出餐紀錄（[PR 說明](docs/2-1-product-management.md)） | ✅ 完成 |
+| 2-2 | 叫貨單：建立、修改、核准、取消、狀態機、最低訂購量（[PR 說明](docs/2-2-purchase-orders.md)） | ✅ 完成 |
+| 2-3 | 核准規則：金額上限、防拆單、活動規則一次套用多家門市；店長在規則內自行核准，超出轉給老闆；Playwright E2E（[PR 說明](docs/2-3-approval-policies.md)） | ✅ 完成 |
+| 2-3b | 庫存標準量：最大庫存量、庫存活動（一次調整多項食材）、建議叫貨量、修改紀錄（[PR 說明](docs/2-3b-stock-levels.md)） | ✅ 完成 |
+| 2-4 | 收貨入庫：分次收貨、拒收與原因、短收結案、超收容差（[PR 說明](docs/2-4-goods-receipts.md)） | ✅ 完成 |
+| 2-5 | 營運報表：每日快報、商品排行、食材消耗、低庫存；成本快照（[PR 說明](docs/2-5-reports.md)） | ✅ 完成 |
+| 2-5b | 連鎖總部報表：門市比較、庫存價值、收貨稽核、拆單標記（[PR 說明](docs/2-5b-chain-reports.md)） | ✅ 完成 |
+| 2-6 | 每日營運快報的 Dapper 版本與結果一致性測試（[PR 說明](docs/2-6-dapper-report.md)） | ✅ 完成 |
+| 2-7 | 報表索引：加索引前後的讀取次數、執行計畫、寫入成本與空間實測（[PR 說明](docs/2-7-report-indexes.md)） | ✅ 完成 |
+| 2-8 | 權限清單與依身分不同的畫面（老闆儀表板、店長管理、店員現場作業）（[PR 說明](docs/2-8-role-based-ui.md)） | ✅ 完成 |
 
 **設計原則**：同一套系統要讓大型連鎖與中小型餐廳都能使用、可依需求調整，每條業務規則都先參考業界做法（見設計文件「設計原則」一節）。
 
@@ -454,13 +454,14 @@ tests/InventoryApi.E2E/
 ├─ BusinessFlowTests.cs        Playwright 端對端測試：9 個業務情境
 ├─ DemoWalkthroughTests.cs     畫面示範：看得見的瀏覽器、滑鼠游標一步步操作（設定 E2E_DEMO=1 才執行）
 └─ Demo/console.html           畫面示範用的操作台頁面（只呼叫 API）
-benchmarks/report-indexes/      報表索引的效能量測（灌入一年的資料、量測查詢與寫入，手動執行；results/ 是原始量測結果）
+benchmarks/report-indexes/      報表索引的效能量測腳本（灌入一年的資料、量測查詢與寫入，手動執行）
 docs/
 ├─ local-testing.md           本地測試流程：密碼產生、設定、測試、畫面示範、常見問題
 ├─ technical-guide.md         技術說明：程式碼的作用、驗證方法、功能完整的證據（給技術主管與各階段工程師）
 ├─ phase2-purchasing-design.md 階段 2 設計文件
 ├─ review-checklist.md         Code Review 核心檢查清單（附名詞解釋）
-└─ pull-requests/              各 PR 的說明（背景、設計決策、驗證方式、Code Review 紀錄）
+├─ 2-1-*.md ～ 2-8-*.md         各 PR 的說明（背景、設計決策、驗證方式、Code Review 紀錄）
+└─ report-indexes-benchmark-*.md 報表索引的原始量測結果（加索引前後、寫入成本、索引大小）
 ```
 
 ## 相關專案

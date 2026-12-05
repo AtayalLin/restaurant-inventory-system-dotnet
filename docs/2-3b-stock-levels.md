@@ -1,6 +1,6 @@
 # PR 2-3b：庫存標準量（最大庫存量、庫存活動、建議叫貨量、修改紀錄）
 
-> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](../phase2-purchasing-design.md) 3.6 節
+> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](phase2-purchasing-design.md) 3.6 節
 > **測試**：152 → **188 個**（整合與單元 182 個＋Playwright E2E 6 個），全部通過（連續執行 3 次結果一致）　**Code Review**：4 輪，修正 15 個問題
 
 ---
@@ -83,10 +83,10 @@
 
 ### 建議閱讀順序
 
-1. [`Services/StockLevelSnapshot.cs`](../../src/InventoryApi/Services/StockLevelSnapshot.cs)：建議叫貨量的計算（純邏輯，不需要資料庫）
-2. [`Services/StockLevelService.cs`](../../src/InventoryApi/Services/StockLevelService.cs)：未到貨數量的查詢、活動的增改刪與重疊檢查、修改紀錄、超量提醒
-3. [`Controllers/IngredientsController.cs`](../../src/InventoryApi/Controllers/IngredientsController.cs)：最大庫存量的驗證與紀錄
-4. [`tests/InventoryApi.E2E/BusinessFlowTests.cs`](../../tests/InventoryApi.E2E/BusinessFlowTests.cs) 的「庫存標準量」情境：最快理解這個 PR 做了什麼
+1. [`Services/StockLevelSnapshot.cs`](../src/InventoryApi/Services/StockLevelSnapshot.cs)：建議叫貨量的計算（純邏輯，不需要資料庫）
+2. [`Services/StockLevelService.cs`](../src/InventoryApi/Services/StockLevelService.cs)：未到貨數量的查詢、活動的增改刪與重疊檢查、修改紀錄、超量提醒
+3. [`Controllers/IngredientsController.cs`](../src/InventoryApi/Controllers/IngredientsController.cs)：最大庫存量的驗證與紀錄
+4. [`tests/InventoryApi.E2E/BusinessFlowTests.cs`](../tests/InventoryApi.E2E/BusinessFlowTests.cs) 的「庫存標準量」情境：最快理解這個 PR 做了什麼
 
 ---
 
@@ -144,7 +144,7 @@ Code Review 第 4 輪也發現「老闆依門市篩選活動」的測試在單�
 
 ### 3. Playwright E2E 與 `.http`
 
-E2E 新增「庫存標準量」情境（共 6 個情境）；[`InventoryApi.http`](../../src/InventoryApi/InventoryApi.http) 第 32～37 個請求可以手動操作同樣的流程。
+E2E 新增「庫存標準量」情境（共 6 個情境）；[`InventoryApi.http`](../src/InventoryApi/InventoryApi.http) 第 32～37 個請求可以手動操作同樣的流程。
 
 ```bash
 dotnet test   # 整合測試與 E2E 一起執行（需要先啟動 Docker 的 SQL Server）

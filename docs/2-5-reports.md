@@ -1,8 +1,8 @@
 # PR 2-5：營運報表（每日快報、商品銷售排行、食材消耗、低庫存清單）
 
-> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](../phase2-purchasing-design.md) 3.8 節
+> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](phase2-purchasing-design.md) 3.8 節
 > **測試**：229 → **248 個**（整合與單元 240 個＋Playwright E2E 8 個），全部通過（連續執行 3 次結果一致）　**Code Review**：5 輪，修正 16 個問題
-> **新的 review 流程**：從這個 PR 開始，依 [核心檢查清單](../review-checklist.md) 逐項檢查，結果在下方「核心檢查」一節
+> **新的 review 流程**：從這個 PR 開始，依 [核心檢查清單](review-checklist.md) 逐項檢查，結果在下方「核心檢查」一節
 
 ---
 
@@ -12,7 +12,7 @@
 - **報表的數字不會因為之後改價而改變**：出餐時存下當時的售價與每份成本，庫存異動存下當時的單價。兩份報表用同一個成本基準，**數字對得起來**。
 - **手動調整庫存（例如盤點短少）也留下紀錄**，食材消耗報表的「進貨 − 用量 ＋ 調整」等於庫存變化。
 - 報表規劃先調查業界（Toast、Square、Restaurant365、MarketMan、iCHEF），分成兩個 PR：這次是小店每天用的報表，PR 2-5b 是連鎖總部用的報表。
-- 建立 [Code Review 核心檢查清單](../review-checklist.md)：把 PR 2-1～2-4 的 review 一再發現的問題整理成固定檢查項目。
+- 建立 [Code Review 核心檢查清單](review-checklist.md)：把 PR 2-1～2-4 的 review 一再發現的問題整理成固定檢查項目。
 
 ---
 
@@ -30,7 +30,7 @@
 |---|---|---|
 | 食材消耗報表的內容 | **理論用量＋進貨＋理論成本** | Toast（xtraCHEF）、Restaurant365、MarketMan 都用「賣出份數 × 配方」計算理論用量；實際用量要靠盤點，目前沒有，列為後續 |
 | 要做哪些報表 | 使用者要求「先調查大型連鎖與中小型餐廳常用的報表（含財務報表），分析後提出完整規劃」→ 整理出 8 支現在能做的報表，**分成兩個 PR** | 見設計文件 3.8 節的業界對照表 |
-| Review 流程 | 使用者要求「把程式碼核心重點提出來檢查，確保整個專案的細項完成度」，而且要讓技術主管、資深與初階工程師都看得懂 | 建立 [核心檢查清單](../review-checklist.md)，每項都有「為什麼重要」與「怎麼確認」，附名詞解釋 |
+| Review 流程 | 使用者要求「把程式碼核心重點提出來檢查，確保整個專案的細項完成度」，而且要讓技術主管、資深與初階工程師都看得懂 | 建立 [核心檢查清單](review-checklist.md)，每項都有「為什麼重要」與「怎麼確認」，附名詞解釋 |
 
 ---
 
@@ -79,17 +79,17 @@ Review 前先列出這次最關鍵的程式，以及每一段要檢查什麼（�
 
 | 核心程式 | 做什麼 | 要檢查什麼 |
 |---|---|---|
-| [`InventoryService.ServeAsync`](../../src/InventoryApi/Services/InventoryService.cs) | 出餐時存下售價與每份成本快照 | 快照是出餐當下的值；欄位不會溢位 |
-| [`ReportService.DailySummaryAsync`](../../src/InventoryApi/Services/ReportService.cs) | 每日營運快報 | 台灣時間切日（在資料庫分組，不把每一筆讀進記憶體）；上週同一天；合計用精確值重新加總；沒營業的日子不會除以 0 |
+| [`InventoryService.ServeAsync`](../src/InventoryApi/Services/InventoryService.cs) | 出餐時存下售價與每份成本快照 | 快照是出餐當下的值；欄位不會溢位 |
+| [`ReportService.DailySummaryAsync`](../src/InventoryApi/Services/ReportService.cs) | 每日營運快報 | 台灣時間切日（在資料庫分組，不把每一筆讀進記憶體）；上週同一天；合計用精確值重新加總；沒營業的日子不會除以 0 |
 | `ReportService.PurchaseLines` | 進貨金額 | 只算實收（拒收不算）；單價對到同一張叫貨單的同一項食材 |
 | `ReportService.ConsumptionAsync` | 食材消耗 | 出餐、進貨、調整分開加總；成本用異動當時的單價；排序完全固定 |
-| [`ReportsController`](../../src/InventoryApi/Controllers/ReportsController.cs) | 角色與門市範圍 | 員工只能看低庫存；店長帶別家店的 `storeId` 被忽略 |
-| [`IngredientsController`](../../src/InventoryApi/Controllers/IngredientsController.cs) 的新增、修改、刪除 | 期初庫存與手動調整的紀錄；刪除條件 | 紀錄和食材在同一個交易；刪除檢查不會有競態 |
+| [`ReportsController`](../src/InventoryApi/Controllers/ReportsController.cs) | 角色與門市範圍 | 員工只能看低庫存；店長帶別家店的 `storeId` 被忽略 |
+| [`IngredientsController`](../src/InventoryApi/Controllers/IngredientsController.cs) 的新增、修改、刪除 | 期初庫存與手動調整的紀錄；刪除條件 | 紀錄和食材在同一個交易；刪除檢查不會有競態 |
 | 遷移 `AddCostSnapshots` | 回填與回滾 | 回填規則與新程式一致；有調整紀錄時也能回滾 |
 
 ---
 
-## 核心檢查（依 [核心檢查清單](../review-checklist.md)）
+## 核心檢查（依 [核心檢查清單](review-checklist.md)）
 
 | # | 項目 | 結果 | 證據 |
 |---|---|---|---|
@@ -176,7 +176,7 @@ Review 前先列出這次最關鍵的程式，以及每一段要檢查什麼（�
 
 ### 3. Playwright E2E 與 `.http`
 
-E2E 新增「營運報表」情境（共 8 個情境）；[`InventoryApi.http`](../../src/InventoryApi/InventoryApi.http) 第 43～47 個請求可以手動操作。
+E2E 新增「營運報表」情境（共 8 個情境）；[`InventoryApi.http`](../src/InventoryApi/InventoryApi.http) 第 43～47 個請求可以手動操作。
 
 ---
 
@@ -229,4 +229,4 @@ E2E 新增「營運報表」情境（共 8 個情境）；[`InventoryApi.http`](
 | 同一支報表的 Dapper 版本與一致性測試 | PR 2-6 | 每日營運快報適合（分組、日期換算、多表加總） |
 | 報表索引：`ServeRecords(StoreId, CreatedAt)`、`StockLogs(IngredientId, CreatedAt)`、`StockLogs(CreatedAt)`、`GoodsReceipts(StoreId, ReceivedAt)` | PR 2-7 | 附加索引前後的執行計畫 |
 | 食材停用旗標 | 之後 | 設計文件第 11 節 |
-| 階段 2 合併前，用核心檢查清單把整個專案從頭檢查一次 | 階段 2 收尾 | [核心檢查清單](../review-checklist.md) |
+| 階段 2 合併前，用核心檢查清單把整個專案從頭檢查一次 | 階段 2 收尾 | [核心檢查清單](review-checklist.md) |

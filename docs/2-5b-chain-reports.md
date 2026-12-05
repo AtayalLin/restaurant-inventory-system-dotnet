@@ -1,8 +1,8 @@
 # PR 2-5b：連鎖總部報表（門市比較、庫存價值、收貨稽核、拆單標記）
 
-> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](../phase2-purchasing-design.md) 3.2、3.8 節
+> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](phase2-purchasing-design.md) 3.2、3.8 節
 > **測試**：248 → **261 個**（整合與單元 252 個＋Playwright E2E 9 個），全部通過（連續執行 3 次結果一致）　**Code Review**：4 輪，修正 15 個問題
-> **Review 流程**：依 [核心檢查清單](../review-checklist.md) 逐項檢查，結果在下方「核心檢查」一節
+> **Review 流程**：依 [核心檢查清單](review-checklist.md) 逐項檢查，結果在下方「核心檢查」一節
 
 ---
 
@@ -66,16 +66,16 @@
 
 | 核心程式 | 做什麼 | 要檢查什麼 |
 |---|---|---|
-| [`ReportService.SplitOrderFlagsAsync`](../../src/InventoryApi/Services/ReportService.cs) | 拆單標記 | 只算店長自核的單；7 天的邊界；分組不受查詢期間影響；口徑與每週累計一致 |
+| [`ReportService.SplitOrderFlagsAsync`](../src/InventoryApi/Services/ReportService.cs) | 拆單標記 | 只算店長自核的單；7 天的邊界；分組不受查詢期間影響；口徑與每週累計一致 |
 | `ReportService.StoreComparisonAsync` | 門市比較 | 每項指標在資料庫依門市加總；沒有資料的門市也有一列；同一個期間 |
 | `ReportService.InventoryValuationAsync` | 庫存價值 | 合計用精確值；未設定單價的品項有提示；排序固定 |
 | `ReportService.ReceiptAuditAsync` | 收貨稽核 | 拒收金額對到同一張叫貨單的單價；筆數上限與截斷標記 |
-| [`PurchaseOrder.Approve`](../../src/InventoryApi/Models/PurchaseOrder.cs)、`PurchaseOrderService.DecideApprovalAsync` | 核准角色與單張上限的快照 | 每條核准路徑都記錄角色；老闆的單不記上限；修改退回待核准時清除角色 |
+| [`PurchaseOrder.Approve`](../src/InventoryApi/Models/PurchaseOrder.cs)、`PurchaseOrderService.DecideApprovalAsync` | 核准角色與單張上限的快照 | 每條核准路徑都記錄角色；老闆的單不記上限；修改退回待核准時清除角色 |
 | 遷移 `AddApprovalSnapshots` | 回填 | 回填不違反 CHECK；能確定的情況（老闆層級）用確定的值 |
 
 ---
 
-## 核心檢查（依 [核心檢查清單](../review-checklist.md)）
+## 核心檢查（依 [核心檢查清單](review-checklist.md)）
 
 | # | 項目 | 結果 | 證據 |
 |---|---|---|---|
@@ -201,4 +201,4 @@
 |---|---|---|
 | 每日營運快報的 Dapper 版本與一致性測試 | PR 2-6 | — |
 | 報表索引（含 `GoodsReceipts(StoreId, ReceivedAt)`），附執行計畫比較 | PR 2-7 | 清單在設計文件第 10 節 |
-| 階段 2 合併前，用核心檢查清單把整個專案從頭檢查一次 | 階段 2 收尾 | [核心檢查清單](../review-checklist.md) |
+| 階段 2 合併前，用核心檢查清單把整個專案從頭檢查一次 | 階段 2 收尾 | [核心檢查清單](review-checklist.md) |

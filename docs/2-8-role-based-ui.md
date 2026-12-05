@@ -1,8 +1,8 @@
 # PR 2-8：權限清單與依身分不同的畫面
 
-> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](../phase2-purchasing-design.md) 第 2、5、7、8 節
+> **分支**：`feature/phase2-purchasing`　**設計依據**：[階段 2 設計文件](phase2-purchasing-design.md) 第 2、5、7、8 節
 > **測試**：264 → **399 個**（整合與單元 390 個＋Playwright E2E 9 個），全部通過；另有 1 個畫面示範（預設略過）　**Code Review**：3 輪，修正 16 個問題
-> **Review 流程**：依 [核心檢查清單](../review-checklist.md) 逐項檢查，結果在下方「核心檢查」一節
+> **Review 流程**：依 [核心檢查清單](review-checklist.md) 逐項檢查，結果在下方「核心檢查」一節
 
 ---
 
@@ -38,7 +38,7 @@
 
 ## 做了什麼
 
-### 權限清單（[Auth/Permissions.cs](../../src/InventoryApi/Auth/Permissions.cs)）
+### 權限清單（[Auth/Permissions.cs](../src/InventoryApi/Auth/Permissions.cs)）
 
 | 權限 | 意思 | 老闆 | 店長 | 員工 |
 |---|---|:---:|:---:|:---:|
@@ -82,10 +82,10 @@
 
 | 檔案 | 內容 |
 |---|---|
-| [Controllers/AuthController.cs](../../src/InventoryApi/Controllers/AuthController.cs) | 計算權限清單；**只有老闆**才讀系統設定（店長、員工登入不會因為設定表查詢失敗而受影響） |
-| [Data/AppDbContext.cs](../../src/InventoryApi/Data/AppDbContext.cs) | 新增 `GetSystemSettingAsync()`：讀取系統設定，那一筆不存在時用預設值。原本建單、收貨、系統設定 API 各寫一份，現在共用，權限清單也用它，判斷才會一致 |
-| [tests/InventoryApi.E2E/Demo/console.html](../../tests/InventoryApi.E2E/Demo/console.html) | 操作台改成依權限與角色顯示（見下一節） |
-| [tests/InventoryApi.E2E/DemoWalkthroughTests.cs](../../tests/InventoryApi.E2E/DemoWalkthroughTests.cs) | 畫面示範改寫成三種身分輪流登入，斷言每種身分的配色、區塊、權限數量 |
+| [Controllers/AuthController.cs](../src/InventoryApi/Controllers/AuthController.cs) | 計算權限清單；**只有老闆**才讀系統設定（店長、員工登入不會因為設定表查詢失敗而受影響） |
+| [Data/AppDbContext.cs](../src/InventoryApi/Data/AppDbContext.cs) | 新增 `GetSystemSettingAsync()`：讀取系統設定，那一筆不存在時用預設值。原本建單、收貨、系統設定 API 各寫一份，現在共用，權限清單也用它，判斷才會一致 |
+| [tests/InventoryApi.E2E/Demo/console.html](../tests/InventoryApi.E2E/Demo/console.html) | 操作台改成依權限與角色顯示（見下一節） |
+| [tests/InventoryApi.E2E/DemoWalkthroughTests.cs](../tests/InventoryApi.E2E/DemoWalkthroughTests.cs) | 畫面示範改寫成三種身分輪流登入，斷言每種身分的配色、區塊、權限數量 |
 
 ### 三種身分的畫面
 
@@ -116,7 +116,7 @@
 
 ---
 
-## 核心檢查（依 [核心檢查清單](../review-checklist.md)）
+## 核心檢查（依 [核心檢查清單](review-checklist.md)）
 
 | # | 項目 | 結果 | 證據 |
 |---|---|---|---|
