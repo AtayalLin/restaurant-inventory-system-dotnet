@@ -221,6 +221,23 @@
   </section>
 
   <div id="tooltip"></div>
+  <section id="sec-count" data-perm="inventoryCounts.count">
+    <h2>盤點</h2>
+    <div id="countInfo" style="font-size:14px">目前沒有進行中的盤點</div>
+    <div class="row" data-perm="inventoryCounts.manage" id="countStartRow">
+      <div><label for="countScope">盤點範圍</label><select id="countScope"><option value="">全部食材（全盤）</option></select></div>
+      <button id="startCount">開始盤點</button>
+    </div>
+    <table style="margin-top:6px"><thead><tr id="countHead"></tr></thead><tbody id="countLines"></tbody></table>
+    <button id="saveCount">儲存數量</button>
+    <button id="submitCount" class="secondary">送出</button>
+    <div id="countReview" style="display:none;margin-top:6px">
+      <div id="countSummary" style="font-size:14px"></div>
+      <button id="confirmCount" data-perm="inventoryCounts.confirm">確認並調整庫存</button>
+      <button id="returnCount" class="secondary" data-perm="inventoryCounts.confirm">退回重盤</button>
+    </div>
+  </section>
+
   <section id="sec-waste-report" data-perm="reports.operations">
     <h2>損耗報表（今天）</h2>
     <button id="wasteReport">查詢損耗</button>
@@ -243,9 +260,9 @@
 
   // 角色只決定「首頁擺哪些區塊、順序、配色」；區塊能不能出現由權限決定（見 applyLayout）
   const LAYOUTS = {
-    Owner:   { view: '總部視角・全部門市', sections: ['sec-overview', 'sec-pending', 'sec-settings', 'sec-order', 'sec-stock'] },
-    Manager: { view: '門市管理', sections: ['sec-stock', 'sec-po-create', 'sec-order', 'sec-pending', 'sec-receive', 'sec-waste', 'sec-report', 'sec-waste-report'] },
-    Staff:   { view: '現場作業', sections: ['sec-serve', 'sec-waste', 'sec-receive', 'sec-lowstock', 'sec-stock'] },
+    Owner:   { view: '總部視角・全部門市', sections: ['sec-overview', 'sec-pending', 'sec-settings', 'sec-count', 'sec-order', 'sec-stock'] },
+    Manager: { view: '門市管理', sections: ['sec-stock', 'sec-po-create', 'sec-order', 'sec-pending', 'sec-receive', 'sec-waste', 'sec-count', 'sec-report', 'sec-waste-report'] },
+    Staff:   { view: '現場作業', sections: ['sec-serve', 'sec-waste', 'sec-count', 'sec-receive', 'sec-lowstock', 'sec-stock'] },
   };
   const PERM_LABELS = {
     'serve': '出餐', 'ingredients.view': '看食材', 'ingredients.manage': '管理食材', 'ingredients.manageHeadquarters': '總部食材與單價',
@@ -253,7 +270,8 @@
     'purchaseOrders.create': '叫貨', 'purchaseOrders.approve': '核准', 'purchaseOrders.approveOwnerLevel': '核准超出規則的單', 'purchaseOrders.cancel': '取消叫貨',
     'purchaseOrders.close': '結案', 'receipts.create': '收貨', 'waste.log': '登記損耗', 'stockLevels.manage': '庫存標準量',
     'approvalPolicies.view': '看核准規則', 'approvalPolicies.manage': '定核准規則', 'settings.manage': '系統設定',
-    'reports.lowStock': '低庫存清單', 'reports.operations': '營運報表', 'reports.chain': '總部報表',
+    'reports.lowStock': '低庫存清單', 'inventoryCounts.count': '盤點', 'inventoryCounts.manage': '開始盤點',
+    'inventoryCounts.confirm': '確認盤點', 'reports.operations': '營運報表', 'reports.chain': '總部報表',
   };
 
   window.demoCaption = text => { $('caption').textContent = text; };
@@ -286,7 +304,8 @@
     main.appendChild($('sec-login'));
     for (const id of layout.sections) {
       const section = $(id);
-      if (can(section.dataset.perm)) { section.classList.remove('hidden'); main.appendChild(section); }
+      const allowed = id === 'sec-count' ? (can('inventoryCounts.count') || can('inventoryCounts.confirm')) : can(section.dataset.perm);
+      if (allowed) { section.classList.remove('hidden'); main.appendChild(section); }
     }
     main.appendChild($('sec-log')); $('sec-log').classList.remove('hidden');
     // 區塊內的按鈕也依權限顯示
@@ -304,12 +323,13 @@
     $('stockHead').innerHTML = '<th>食材</th><th>庫存</th><th>安全庫存</th>' +
       (showCost ? '<th>單價</th>' : '') + (showSuggest ? '<th>建議叫貨</th>' : '');
     $('stock').innerHTML = rows.map(i =>
-      `<tr data-id="${i.id}"><td>${esc(i.name)}</td><td class="stock ${i.belowSafetyStock ? 'low' : ''}">${i.stock} ${esc(i.unit)}</td>` +
+      `<tr data-id="${i.id}"><td>${esc(i.name)}</td><td class="stock ${i.belowSafetyStock ? 'low' : ''}">${i.stockHiddenForCount ? '🔒 盤點中' : `${i.stock} ${esc(i.unit)}`}</td>` +
       `<td>${i.safetyStock}</td>` + (showCost ? `<td>${i.unitCost}</td>` : '') +
-      (showSuggest ? `<td>${i.suggestedOrderQty ?? '（未設定）'}</td>` : '') + '</tr>').join('');
+      (showSuggest ? `<td>${i.stockHiddenForCount ? '—' : (i.suggestedOrderQty ?? '（未設定）')}</td>` : '') + '</tr>').join('');
     flash($('stock'));
     const options = rows.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('');
     $('poIngredient').innerHTML = options; $('wasteIngredient').innerHTML = options;
+    $('countScope').innerHTML = '<option value="">全部食材（全盤）</option>' + options.replace(/<option value="(\d+)">/g, '<option value="$1">只盤 ');
   }
 
   async function loadProducts() {
@@ -474,8 +494,9 @@
   }
 
   $('login').onclick = async () => {
+    document.body.dataset.loading = '1';   // 從按下登入就標記，畫面切換到 loadAll 結束之間都算載入中
     const { status, data } = await api('POST', '/api/auth/login', { username: $('username').value, password: $('password').value });
-    if (status !== 200) { message('登入失敗：' + data.title, false); return; }
+    if (status !== 200) { delete document.body.dataset.loading; message('登入失敗：' + data.title, false); return; }
     me = data;
     const roles = { Owner: '老闆', Manager: '店長', Staff: '店員' };
     $('who').textContent = `${data.username}（${roles[data.role]}）`;
@@ -523,17 +544,63 @@
     flash($('wasteList'));
   }
 
+  // ===== 盤點（PR 2-11） =====
+  let currentCount = null;
+  const COUNT_STATUS = { InProgress: '盤點中', Submitted: '待確認', Completed: '已完成', Cancelled: '已取消' };
+
+  /** 目前進行中（盤點中或待確認）的盤點單；盲盤：盤點中誰都看不到系統數量，送出後只有確認的人看得到 */
+  async function loadCount() {
+    if (!shown('sec-count')) return;
+    const list = await api('GET', '/api/inventory-counts?take=10');
+    // 老闆看得到所有門市的單：只看示範操作的總店（和開始盤點用同一家）
+    const storeId = me.storeId ?? 1;
+    const open = list.status === 200
+      ? list.data.find(c => c.storeId === storeId && (c.status === 'InProgress' || c.status === 'Submitted')) : null;
+    currentCount = open ? (await api('GET', `/api/inventory-counts/${open.id}`)).data : null;
+    renderCount();
+  }
+
+  function renderCount() {
+    const c = currentCount;
+    $('countReview').style.display = 'none';
+    if (!c) { $('countInfo').textContent = '目前沒有進行中的盤點'; $('countHead').innerHTML = ''; $('countLines').innerHTML = ''; return; }
+    const editable = c.status === 'InProgress' && can('inventoryCounts.count');
+    const reviewing = c.lines.some(l => l.systemQty != null);
+    $('countInfo').innerHTML = `盤點單 <b>#${c.id}</b>（${c.scope === 'Full' ? '全盤' : '部分盤點'}）　<span class="status-pill">${COUNT_STATUS[c.status]}</span>` +
+      `　已盤 ${c.countedLineCount}／${c.lineCount} 項`;
+    $('countHead').innerHTML = '<th>食材</th><th>盤點數量</th>' + (reviewing ? '<th>系統數量</th><th>差異</th><th>差異金額</th>' : '');
+    $('countLines').innerHTML = c.lines.map(l => `<tr><td>${esc(l.name)}</td><td>` +
+      (editable ? `<input type="number" data-ingredient="${l.ingredientId}" value="${l.countedQty ?? ''}" style="width:110px"> ${esc(l.unit)}`
+                : `${l.countedQty ?? '—'} ${esc(l.unit)}`) + '</td>' +
+      (reviewing ? `<td>${l.systemQty}</td><td class="${l.varianceQty < 0 ? 'low' : ''}">${l.varianceQty > 0 ? '+' : ''}${l.varianceQty}</td><td>${l.varianceValue}</td>` : '') +
+      '</tr>').join('');
+    $('saveCount').style.display = $('submitCount').style.display = editable ? '' : 'none';
+    if (c.status === 'Submitted' && reviewing) {
+      $('countReview').style.display = '';
+      $('countSummary').innerHTML = `系統庫存價值 ${c.systemValue} 元，差異金額 <b>${c.varianceValue}</b> 元（差異 ${c.variancePercent ?? '-'}%）` +
+        (c.requiresOwnerApproval ? '　<span class="badge">⚠ 超過門檻，需要老闆確認</span>' : '');
+    }
+    flash($('countLines'));
+  }
+
   async function loadAll() {
-    await loadSettings();
-    await loadWasteList();
-    await loadStock(); await loadProducts(); await loadOverview(); await loadPending(); await loadReceivable(); await loadLowStock();
+    // 載入中標記：各區塊陸續填入資料時版面會移動，示範腳本等載入完才移動游標點擊（否則可能點到移位後的別的按鈕）
+    document.body.dataset.loading = '1';
+    try {
+      await loadSettings();
+      await loadCount();
+      await loadWasteList();
+      await loadStock(); await loadProducts(); await loadOverview(); await loadPending(); await loadReceivable(); await loadLowStock();
+    } finally {
+      delete document.body.dataset.loading;
+    }
   }
 
   async function loadLowStock() {
     if (!shown('sec-lowstock')) return;
     const { status, data } = await api('GET', '/api/reports/low-stock');
     if (status === 200) $('lowstock').innerHTML = data.map(r =>
-      `<tr><td>${esc(r.name)}</td><td class="low">${r.stock}</td><td>${r.safetyStock}</td></tr>`).join('') || '<tr><td colspan="3">目前都夠</td></tr>';
+      `<tr><td>${esc(r.name)}</td><td class="low">${r.stockHiddenForCount ? '🔒 盤點中' : r.stock}</td><td>${r.safetyStock}</td></tr>`).join('') || '<tr><td colspan="3">目前都夠</td></tr>';
   }
 
   /**
@@ -560,7 +627,7 @@
   $('serve').onclick = async () => {
     const { status, data } = await api('POST', `/api/products/${$('product').value}/serve`, { quantity: Number($('serveQty').value) });
     if (status === 200) message('出餐完成', true);
-    else if (status === 422) message('庫存不足，整筆不扣：' + data.shortages.map(s => `${s.name} 需要 ${s.required}、只有 ${s.available}`).join('；'), false);
+    else if (status === 422) message('庫存不足，整筆不扣：' + data.shortages.map(s => `${s.name} 需要 ${s.required}、` + (s.available == null ? '盤點中不顯示庫存' : `只有 ${s.available}`)).join('；'), false);
     else message(`失敗（${status}）`, false);
     await loadStock(); await loadLowStock();
   };
@@ -646,6 +713,47 @@
     $('wasteReportTable').innerHTML = '<tr><th>原因</th><th>筆數</th><th>金額</th><th>占比</th></tr>' +
       data.byReason.map(r => `<tr><td>${esc(r.reasonText)}</td><td>${r.entries}</td><td>${r.cost}</td><td>${r.sharePercent == null ? '-' : r.sharePercent + '%'}</td></tr>`).join('');
     flash($('wasteReportTable'));
+  };
+
+  $('startCount').onclick = async () => {
+    // 部分盤點（循環盤點）：只盤選擇的食材，例如每週盤高價、易壞的食材
+    const pick = $('countScope').value;
+    const body = pick ? { ingredientIds: [Number(pick)] } : {};
+    if (!me.storeId) body.storeId = 1;   // 老闆要指定門市（示範只操作總店）
+    const { status, data } = await api('POST', '/api/inventory-counts', body);
+    if (status === 201) message(`已開始盤點（盤點單 #${data.id}）`, true); else message(`開始失敗（${status}）：${data?.title ?? ''}`, false);
+    await loadCount();
+  };
+
+  $('saveCount').onclick = async () => {
+    // 送出所有有數量的欄位：後端會略過「數量沒變、沒帶時間（或時間相同）」的項目，不會換掉別人輸入的快照與輸入者
+    const lines = [...document.querySelectorAll('#countLines input[data-ingredient]')]
+      .filter(i => i.value !== '')
+      .map(i => ({ ingredientId: Number(i.dataset.ingredient), countedQty: Number(i.value) }));
+    if (lines.length === 0) { message('請先輸入數量', false); return; }
+    const { status, data } = await api('PUT', `/api/inventory-counts/${currentCount.id}/lines`, { lines });
+    if (status === 200) { currentCount = data; renderCount(); message(`已儲存 ${lines.length} 項`, true); }
+    else message(`儲存失敗（${status}）：${data?.title ?? ''}`, false);
+  };
+
+  $('submitCount').onclick = async () => {
+    const { status, data } = await api('POST', `/api/inventory-counts/${currentCount.id}/submit`, {});
+    if (status === 200) message('已送出，等待店長確認', true); else message(`送出失敗（${status}）：${data?.title ?? ''}`, false);
+    await loadCount();
+  };
+
+  $('confirmCount').onclick = async () => {
+    const id = currentCount.id;
+    const { status, data } = await api('POST', `/api/inventory-counts/${id}/confirm`, { rowVersion: currentCount.rowVersion });
+    if (status === 200) message(`盤點單 #${id} 已確認，庫存已依差異調整（差異金額 ${data.varianceValue} 元）`, true);
+    else message(`不能確認（${status}）：${data?.title ?? ''}`, false);
+    await loadCount(); await loadStock();
+  };
+
+  $('returnCount').onclick = async () => {
+    const { status, data } = await api('POST', `/api/inventory-counts/${currentCount.id}/return`, { reason: '差異太大，請再數一次', rowVersion: currentCount.rowVersion });
+    if (status === 200) message('已退回重盤', true); else message(`退回失敗（${status}）：${data?.title ?? ''}`, false);
+    await loadCount();
   };
 
   $('report').onclick = async () => {

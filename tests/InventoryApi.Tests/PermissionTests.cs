@@ -23,7 +23,7 @@ public class PermissionTests(DatabaseFixture db, ApiFactory api)
         Permissions.CostsView, Permissions.ProductsView, Permissions.ProductsManage, Permissions.ProductsManageHeadquarters,
         Permissions.PurchaseOrdersView, Permissions.PurchaseOrdersCreate, Permissions.PurchaseOrdersApprove,
         Permissions.PurchaseOrdersApproveOwnerLevel, Permissions.PurchaseOrdersCancel, Permissions.PurchaseOrdersClose, Permissions.ReceiptsCreate,
-        Permissions.WasteLog,
+        Permissions.WasteLog, Permissions.InventoryCountsCount, Permissions.InventoryCountsManage, Permissions.InventoryCountsConfirm,
         Permissions.StockLevelsManage, Permissions.ApprovalPoliciesView, Permissions.ApprovalPoliciesManage,
         Permissions.SettingsManage, Permissions.ReportsLowStock, Permissions.ReportsOperations, Permissions.ReportsChain,
     ];
@@ -36,7 +36,7 @@ public class PermissionTests(DatabaseFixture db, ApiFactory api)
     private static readonly string[] StaffExpected =
     [
         Permissions.Serve, Permissions.IngredientsView, Permissions.ProductsView, Permissions.PurchaseOrdersView,
-        Permissions.ReceiptsCreate, Permissions.WasteLog, Permissions.ReportsLowStock,
+        Permissions.ReceiptsCreate, Permissions.WasteLog, Permissions.InventoryCountsCount, Permissions.ReportsLowStock,
     ];
 
     [Fact]
@@ -73,6 +73,14 @@ public class PermissionTests(DatabaseFixture db, ApiFactory api)
             Assert.DoesNotContain(Permissions.PurchaseOrdersCreate, me!.Permissions);
             Assert.DoesNotContain(Permissions.ReceiptsCreate, me.Permissions);
             Assert.DoesNotContain(Permissions.WasteLog, me.Permissions);   // 登記損耗也是日常作業（PR 2-10）
+            Assert.DoesNotContain(Permissions.InventoryCountsCount, me.Permissions);   // 盤點也是（PR 2-11）
+            Assert.DoesNotContain(Permissions.InventoryCountsManage, me.Permissions);
+            Assert.Contains(Permissions.InventoryCountsConfirm, me.Permissions);   // 確認、退回盤點屬於檢視，不受設定影響
+            // 退回重盤、取消跟著確認：差異超過門檻只有老闆能確認，老闆也要能退回、取消（不存在的單回 404，不是設定擋下的 403）
+            Assert.Equal(HttpStatusCode.NotFound,
+                (await boss.PostAsJsonAsync("/api/inventory-counts/999999/return", new { reason = "探測" })).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound,
+                (await boss.PostAsJsonAsync("/api/inventory-counts/999999/cancel", new { reason = "探測" })).StatusCode);
             Assert.Contains(Permissions.PurchaseOrdersApprove, me.Permissions);   // 核准、結案不受這個設定影響
             Assert.Contains(Permissions.PurchaseOrdersClose, me.Permissions);
             // 清單與 API 一致：沒有建單權限時，建單回 403（服務層先檢查設定，再檢查其他內容）
@@ -183,6 +191,14 @@ public class PermissionTests(DatabaseFixture db, ApiFactory api)
             Permissions.PurchaseOrdersClose => await client.PostAsJsonAsync("/api/purchase-orders/999999/close", new { reason = "探測" }),
             Permissions.ReceiptsCreate => await ProbeReceiveAsync(username),
             // 不存在的食材：允許時 400（店長、員工：食材不存在；老闆：要指定門市）；老闆在設定關閉時先回 403，不會扣任何庫存
+            // 盤點（PR 2-11）：不存在的盤點單。允許時 404；拒絕時 403（老闆在設定關閉時，服務層先回 403、不會查盤點單）
+            Permissions.InventoryCountsCount => await client.PutAsJsonAsync("/api/inventory-counts/999999/lines",
+                new { lines = new[] { new { ingredientId = 1, countedQty = 1 } } }),
+            // 不存在的門市與食材：允許時 400（店長：食材不在自己門市；老闆：門市不存在），不會建立盤點單
+            Permissions.InventoryCountsManage => await client.PostAsJsonAsync("/api/inventory-counts",
+                new { storeId = 999_999, ingredientIds = new[] { 999_999 } }),
+            Permissions.InventoryCountsConfirm => await client.PostAsJsonAsync("/api/inventory-counts/999999/confirm",
+                new { rowVersion = "AAAAAAAAAAA=" }),
             Permissions.WasteLog => await client.PostAsJsonAsync("/api/waste",
                 new { lines = new[] { new { ingredientId = 999_999, quantity = 1, reason = "Expired" } } }),
             Permissions.StockLevelsManage => await client.GetAsync("/api/stock-level-campaigns"),

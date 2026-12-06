@@ -47,6 +47,8 @@ public class RestaurantProfileTests(ApiFactory api)
             Assert.Equal(29m, settings.GetProperty("targetFoodCostPercent").GetDecimal());
             Assert.Equal(27m, settings.GetProperty("targetLaborCostPercent").GetDecimal());
             Assert.Equal(56m, settings.GetProperty("targetPrimeCostPercent").GetDecimal());
+            Assert.True(settings.GetProperty("requireSeparateCountConfirmer").GetBoolean());          // 盤點與確認分開（PR 2-11）
+            Assert.Equal(2.0m, settings.GetProperty("countVarianceApprovalPercent").GetDecimal());   // 差異超過 2% 要老闆確認
             Assert.Empty(settings.GetProperty("customizations").EnumerateArray());
 
             // 權限清單跟著設定：老闆的叫貨、收貨權限消失

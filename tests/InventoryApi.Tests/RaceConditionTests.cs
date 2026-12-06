@@ -179,7 +179,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         // 刪除語句帶有 WHERE RowVersion = 讀取時的值，因此影響 0 筆
         await using var db = CreateContextWithInterceptor(async other =>
             await other.Ingredients.Where(i => i.Id == ingredientId)
-                .ExecuteUpdateAsync(s => s.SetProperty(i => i.Stock, i => i.Stock + 1)));
+                .ExecuteUpdateAsync(s => s.SetProperty(i => i.Stock, i => i.Stock + 1)), When.BeforeIngredientLock);
 
         var result = await AsOwner(CreateIngredientsController(db)).Delete(ingredientId);
 
@@ -195,7 +195,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
 
         // 準備刪除時，另一位店長已經先刪掉了：結果是「已經不存在」，不該叫使用者重新整理再試
         await using var db = CreateContextWithInterceptor(async other =>
-            await other.Ingredients.Where(i => i.Id == ingredientId).ExecuteDeleteAsync());
+            await other.Ingredients.Where(i => i.Id == ingredientId).ExecuteDeleteAsync(), When.BeforeIngredientLock);
 
         var result = await AsOwner(CreateIngredientsController(db)).Delete(ingredientId);
 
@@ -389,11 +389,11 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
             await setup.Ingredients.Where(i => i.Id == ingredientId).ExecuteUpdateAsync(x => x.SetProperty(i => i.Stock, 1000m));
         var order = await CreateApprovedOrderAsync(ingredientId, quantity: 500);
 
-        // 收貨準備寫入時，廚房剛好出餐用掉 100：
+        // 收貨準備加庫存時，廚房剛好出餐用掉 100：
         // 若收貨是「讀出庫存 → 加上實收 → 寫回」，出餐扣掉的 100 會被蓋掉（遺失更新）
         await using var db = CreateContextWithInterceptor(async other =>
             await other.Ingredients.Where(i => i.Id == ingredientId)
-                .ExecuteUpdateAsync(x => x.SetProperty(i => i.Stock, i => i.Stock - 100)));
+                .ExecuteUpdateAsync(x => x.SetProperty(i => i.Stock, i => i.Stock - 100)), When.BeforeStockUpdate);
 
         var result = await new GoodsReceiptService(db, TimeProvider.System).ReceiveAsync(order.Id, new GoodsReceiptRequest
         {
@@ -404,6 +404,35 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         Assert.Equal(ResultStatus.Success, result.Status);
         await using var check = fx.CreateContext();
         Assert.Equal(1400m, await check.Ingredients.Where(i => i.Id == ingredientId).Select(i => i.Stock).SingleAsync());   // 1000 − 100 ＋ 500
+    }
+
+    [Fact]
+    public async Task 庫存接近上限時重複送出收貨_回409而不是超過上限()
+    {
+        // 收貨改成先改庫存、再寫收貨單（PR 2-11）：版本號要在改庫存之前就比對，
+        // 否則重複送出的第二次會先撞到「超過上限」（422），使用者以為數量有問題
+        var ingredientId = await CreateIngredientAsync();
+        await using (var setup = fx.CreateContext())
+            await setup.Ingredients.Where(i => i.Id == ingredientId).ExecuteUpdateAsync(x => x.SetProperty(i => i.Stock, 99_999_900m));
+        var order = await CreateApprovedOrderAsync(ingredientId, quantity: 100);
+        GoodsReceiptRequest Receive50() => new()
+        {
+            RowVersion = order.RowVersion,
+            Lines = [new GoodsReceiptLineRequest { IngredientId = ingredientId, AcceptedQty = 50 }],
+        };
+
+        // 連按兩次：兩個請求都通過一開始的版本號比對；第一個在第二個「鎖住叫貨單比對版本號」之前完成
+        await using var again = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlServer(fx.ConnectionString)
+            .AddInterceptors(new BeforeCommandInterceptor(fx, async first =>
+                Assert.Equal(ResultStatus.Success, (await new GoodsReceiptService(first, TimeProvider.System)
+                    .ReceiveAsync(order.Id, Receive50(), storeScope: null, ManagerUserId, byOwner: false)).Status),
+                sql => sql.Contains("FROM PurchaseOrders WITH (UPDLOCK")))
+            .Options);
+        var duplicate = await new GoodsReceiptService(again, TimeProvider.System)
+            .ReceiveAsync(order.Id, Receive50(), storeScope: null, ManagerUserId, byOwner: false);   // 同一個舊版本號
+
+        Assert.Equal(ResultStatus.Conflict, duplicate.Status);
     }
 
     /// <summary>直接在資料庫建立一張已核准的叫貨單（總店、店長建立）</summary>
@@ -467,7 +496,7 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         await using var db = CreateContextWithInterceptor(async other =>
         {
             var logged = await new WasteService(other, TimeProvider.System).LogAsync(WasteOf(25m), HeadStoreId, ManagerUserId,
-                byOwner: false, canSeeCosts: true);
+                byOwner: false, canSeeCosts: true, canReviewCounts: true);
             Assert.Equal(ResultStatus.Success, logged.Status);
         });
         var result = await new InventoryService(db, TimeProvider.System).ServeAsync(productId, quantity: 1, storeId: HeadStoreId);
@@ -483,18 +512,101 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
         var productId = await CreateStoreProductAsync();
         await SetCabbageStockAsync(99999m);
 
-        // 損耗的紀錄已寫入、還沒扣庫存時，另一位員工出餐（扣 10g 並提交）
+        // 損耗檢查完庫存、還沒扣庫存時，另一位員工出餐（扣 10g 並提交）
         await using var db = CreateContextWithInterceptor(async other =>
         {
             var served = await new InventoryService(other, TimeProvider.System).ServeAsync(productId, quantity: 1, storeId: HeadStoreId);
             Assert.Equal(ServeStatus.Success, served.Status);
-        }, When.AfterSave);
+        }, When.BeforeStockUpdate);
         var result = await new WasteService(db, TimeProvider.System).LogAsync(WasteOf(25m), HeadStoreId, ManagerUserId,
-            byOwner: false, canSeeCosts: true);
+            byOwner: false, canSeeCosts: true, canReviewCounts: true);
 
         // 損耗用「Stock = Stock − 25」的單一 UPDATE：改成讀出再寫回時，會蓋掉出餐扣的 10g
         Assert.Equal(ResultStatus.Success, result.Status);
         Assert.Equal(99999m - 10m - 25m, await GetCabbageStockAsync());
+    }
+
+    [Fact]
+    public async Task 輸入盤點數量時鎖住盤點單與食材_同時進來的送出確認或出餐要等它寫完()
+    {
+        // 準備寫入時，另一條連線用同樣的方式（UPDLOCK）讀取這張盤點單、而且不等待：有鎖住就會立刻逾時（1222）。
+        // 沒有鎖時，送出（或確認）可能在「輸入數量」寫入之前讀到舊的品項，確認的數字和實際寫入的不一樣。
+        // 食材也要鎖住：快照＝庫存 − 實際盤點時間之後的異動，兩個值之間剛好有出餐寫入，快照就會差那一筆
+        var (storeId, _) = await TestStores.CreateStoreWithManagerAsync(fx);
+        int ingredientId, countId;
+        await using (var setup = fx.CreateContext())
+        {
+            var ingredient = new Ingredient { StoreId = storeId, Name = UniqueName(), Unit = "g", Stock = 100 };
+            setup.Ingredients.Add(ingredient);
+            await setup.SaveChangesAsync();
+            ingredientId = ingredient.Id;
+            var started = await new InventoryCountService(setup, TimeProvider.System)
+                .StartAsync(new StartInventoryCountRequest(), storeId, ManagerUserId, byOwner: false, canReview: true);
+            countId = started.Value!.Id;
+        }
+
+        Microsoft.Data.SqlClient.SqlException? blocked = null, blockedIngredient = null;
+        await using var db = CreateContextWithInterceptor(async other =>
+        {
+            try
+            {
+                await other.Database.ExecuteSqlAsync(   // 參數化：countId 以參數傳入，不是組成 SQL 字串
+                    $"SET LOCK_TIMEOUT 0; SELECT Id FROM InventoryCounts WITH (UPDLOCK) WHERE Id = {countId}; SET LOCK_TIMEOUT -1;");
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex) { blocked = ex; }
+            try
+            {
+                await other.Database.ExecuteSqlAsync(
+                    $"SET LOCK_TIMEOUT 0; SELECT Id FROM Ingredients WITH (UPDLOCK, INDEX(PK_Ingredients)) WHERE Id = {ingredientId}; SET LOCK_TIMEOUT -1;");
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex) { blockedIngredient = ex; }
+        });
+        var result = await new InventoryCountService(db, TimeProvider.System).CountAsync(countId,
+            new CountLinesRequest { Lines = [new CountLineRequest { IngredientId = ingredientId, CountedQty = 90 }] }, storeId, ManagerUserId,
+            byOwner: false, canReview: true);
+
+        Assert.Equal(ResultStatus.Success, result.Status);
+        Assert.Equal(1222, blocked?.Number);             // Lock request time out period exceeded
+        Assert.Equal(1222, blockedIngredient?.Number);
+    }
+
+    [Fact]
+    public async Task 輸入盤點數量時遇到還沒提交的異動紀錄_不等待也不死結()
+    {
+        // 所有改庫存的操作都「先改食材、再寫紀錄」（InventoryCountTests 驗證），盤點鎖住食材後不會遇到這種列；
+        // 這裡刻意造一筆還沒提交的紀錄，確認讀取時不會等待（萬一將來有人改了寫入順序，也不會死結，只是快照不含它）。
+        // EF Core 建立資料庫時會開啟 READ_COMMITTED_SNAPSHOT（開發與測試資料庫實測 is_read_committed_snapshot_on = 1），
+        // 一般讀取本來就不等待；READPAST 是給沒有開啟的資料庫的保護，拿掉它這個測試也會通過（PR 2-11 突變測試記錄）
+        var (storeId, _) = await TestStores.CreateStoreWithManagerAsync(fx);
+        int ingredientId, countId;
+        await using (var setup = fx.CreateContext())
+        {
+            var ingredient = new Ingredient { StoreId = storeId, Name = UniqueName(), Unit = "g", Stock = 100 };
+            setup.Ingredients.Add(ingredient);
+            await setup.SaveChangesAsync();
+            ingredientId = ingredient.Id;
+            countId = (await new InventoryCountService(setup, TimeProvider.System)
+                .StartAsync(new StartInventoryCountRequest(), storeId, ManagerUserId, byOwner: false, canReview: true)).Value!.Id;
+        }
+
+        await using var other = fx.CreateContext();
+        await using var pending = await other.Database.BeginTransactionAsync();
+        other.StockLogs.Add(new StockLog
+        {
+            IngredientId = ingredientId, Change = -30, Type = StockLogType.Adjust, Reason = "做到一半的異動", CreatedAt = DateTime.UtcNow.AddMinutes(1),
+        });
+        await other.SaveChangesAsync();
+
+        await using var db = fx.CreateContext();
+        db.Database.SetCommandTimeout(5);   // 會等待的話，5 秒後逾時、測試失敗（而不是卡住）
+        var result = await new InventoryCountService(db, TimeProvider.System).CountAsync(countId,
+            new CountLinesRequest { Lines = [new CountLineRequest { IngredientId = ingredientId, CountedQty = 90 }] }, storeId, ManagerUserId,
+            byOwner: false, canReview: true);
+        await pending.RollbackAsync();
+
+        Assert.Equal(ResultStatus.Success, result.Status);
+        await using var check = fx.CreateContext();
+        Assert.Equal(100m, (await check.InventoryCountLines.SingleAsync(l => l.InventoryCountId == countId)).SystemQty);
     }
 
     private static WasteRequest WasteOf(decimal quantity) => new()
@@ -613,6 +725,47 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
     {
         BeforeSave,   // SaveChanges 送出 SQL 之前：模擬「檢查通過後、寫入之前」被搶先
         AfterSave,    // SaveChanges 完成之後：模擬「寫入成功後、重新讀取之前」被改掉
+        BeforeStockUpdate,   // 改庫存的 UPDATE（ExecuteUpdate）送出之前：模擬「檢查庫存之後、扣庫存之前」被搶先
+        BeforeIngredientLock,   // 鎖住食材（SELECT … WITH (UPDLOCK)）之前：刪除食材先鎖食材再寫入（PR 2-11），
+                                // 在 SaveChanges 插隊太晚，插隊的操作會等這個鎖
+    }
+
+    /// <summary>
+    /// 在第一個「UPDATE 食材庫存」的命令送出之前插隊一次（PR 2-11：收貨、損耗改成先改庫存、再寫紀錄，
+    /// 改庫存發生在 SaveChanges 之前，SaveChanges 的攔截點已經太晚）
+    /// </summary>
+    private sealed class BeforeStockUpdateInterceptor(DatabaseFixture fx, Func<AppDbContext, Task> otherUserAction)
+        : BeforeCommandInterceptor(fx, otherUserAction, sql => sql.Contains("[Ingredients]")
+            && sql.TrimStart().StartsWith("UPDATE", StringComparison.Ordinal) && sql.Contains("[Stock]"));
+
+    /// <summary>在第一個符合條件的 SQL 命令送出之前插隊一次（查詢與非查詢命令都算）</summary>
+    private class BeforeCommandInterceptor(DatabaseFixture fx, Func<AppDbContext, Task> otherUserAction, Func<string, bool> match)
+        : DbCommandInterceptor
+    {
+        private bool _done;
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            System.Data.Common.DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            await RunIfMatchAsync(command.CommandText);
+            return result;
+        }
+
+        public override async ValueTask<InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, CommandEventData eventData, InterceptionResult<System.Data.Common.DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            await RunIfMatchAsync(command.CommandText);
+            return result;
+        }
+
+        private async Task RunIfMatchAsync(string sql)
+        {
+            if (_done || !match(sql)) return;
+            _done = true;
+            await using var other = fx.CreateContext();
+            await otherUserAction(other);
+        }
     }
 
     /// <summary>
@@ -649,7 +802,12 @@ public class RaceConditionTests(DatabaseFixture fx, ApiFactory api)
     private AppDbContext CreateContextWithInterceptor(Func<AppDbContext, Task> otherUserAction, When when = When.BeforeSave) =>
         new(new DbContextOptionsBuilder<AppDbContext>()
             .UseSqlServer(fx.ConnectionString)
-            .AddInterceptors(new OtherUserInterceptor(fx, otherUserAction, when))
+            .AddInterceptors(when switch
+            {
+                When.BeforeStockUpdate => new BeforeStockUpdateInterceptor(fx, otherUserAction),
+                When.BeforeIngredientLock => new BeforeCommandInterceptor(fx, otherUserAction, sql => sql.Contains("FROM Ingredients WITH (UPDLOCK")),
+                _ => (Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor)new OtherUserInterceptor(fx, otherUserAction, when),
+            })
             .Options);
 
     private static string UniqueName() => $"競態測試-{Guid.NewGuid():N}"[..20];

@@ -106,8 +106,10 @@ public class ReportingCalendarTests
 
         Assert.Equal((RestaurantScale.SingleStore, BusinessType.FullService), (model.Scale, model.BusinessType));
         Assert.Equal(
-            (preset.OwnerCanCreatePurchaseOrders, preset.ReportingPeriod, preset.PeriodAnchorDate, preset.TargetFoodCostPercent, preset.TargetLaborCostPercent),
-            (model.OwnerCanCreatePurchaseOrders, model.ReportingPeriod, model.PeriodAnchorDate, model.TargetFoodCostPercent, model.TargetLaborCostPercent));
+            (preset.OwnerCanCreatePurchaseOrders, preset.ReportingPeriod, preset.PeriodAnchorDate, preset.TargetFoodCostPercent, preset.TargetLaborCostPercent,
+             preset.RequireSeparateCountConfirmer, preset.CountVarianceApprovalPercent),
+            (model.OwnerCanCreatePurchaseOrders, model.ReportingPeriod, model.PeriodAnchorDate, model.TargetFoodCostPercent, model.TargetLaborCostPercent,
+             model.RequireSeparateCountConfirmer, model.CountVarianceApprovalPercent));
         Assert.Empty(RestaurantPresets.Customizations(model));
     }
 
