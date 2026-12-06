@@ -7,7 +7,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
-![xUnit](https://img.shields.io/badge/tests-448%20passed%20(xUnit%20%2B%20Playwright)-success)
+![xUnit](https://img.shields.io/badge/tests-524%20passed%20(xUnit%20%2B%20Playwright)-success)
 
 > **技術說明**：每一段程式碼解決什麼問題、問題怎麼被發現與證明、憑什麼說功能完整，請見 **[docs/技術說明.md](docs/技術說明.md)**（技術主管、資深與初階工程師各有建議的閱讀路線）。
 
@@ -246,7 +246,16 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 - **原子扣庫存**：`Stock = Stock − 損耗`，條件「扣完不能小於 0」寫在 UPDATE 裡，和同時發生的出餐不會互相蓋掉
 - 損耗報表依原因、食材統計並和營業額比較；之後的差異報表會把「實際 − 理論」拆成已登記的損耗與無法解釋的差異
 
-### 18. Code Review 核心檢查清單
+### 18. 盤點：盲盤，而且盤點期間照常營業
+
+店長開始盤點，員工盲盤輸入、送出，店長或老闆確認後依差異調整庫存（[PR 說明](docs/2-11-盤點.md)）：
+
+- **確認時是「庫存 ＋ 差異」**：差異＝盤點數量 − 實際數到那一刻的系統數量（快照），盤點期間的出餐、收貨不會被蓋掉；所有改庫存的操作都「先鎖食材、再寫紀錄」，快照才有保證（有一個測試鎖住食材，確認每個操作都照這個順序）
+- **盲盤**：盤點的人在盤點單、食材清單、低庫存清單、錯誤訊息裡都看不到盤點中食材的庫存
+- **內控依規模**：大型連鎖預設「盤點與確認分開」＋差異超過 2% 要老闆確認；每一條都檢查過「店長能不能繞過」（退回、改數量、取消、手動改庫存）
+- 差異依盤點日寫成「盤點差異」異動，食材消耗報表各欄相加＝庫存變化
+
+### 19. Code Review 核心檢查清單
 
 把 PR 2-1～2-4 的 review 一再發現的問題（例如「只改明細時版本號沒更新」發生了三次），整理成 [核心檢查清單](docs/核心檢查清單.md)：每一項都有「為什麼重要」的實際例子與「怎麼確認」，附名詞解釋，技術主管與初階工程師都看得懂。每個 PR 依清單逐項檢查並附上證據。
 
@@ -268,7 +277,8 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 2-8 | 權限清單與依身分不同的畫面（老闆儀表板、店長管理、店員現場作業）（[PR 說明](docs/2-8-權限清單與依身分的畫面.md)） | ✅ 完成 |
 | 2-9 | 餐廳規模與業態設定：依單店、中型、大型連鎖與業態帶入建議值、成本目標值、報表期間（[PR 說明](docs/2-9-餐廳規模與業態設定.md)） | ✅ 完成 |
 | 2-10 | 損耗登記：固定原因、當時單價、重送只扣一次（請求編號）；損耗報表（[PR 說明](docs/2-10-損耗登記.md)） | ✅ 完成 |
-| 2-11～2-13 | 盤點與財務報表：盲盤、實際 vs 理論食材成本、損益表（依美國餐飲業統一會計制度 USAR），依單店、中型、大型連鎖帶入不同的預設值（[規劃](docs/階段2設計文件.md#39-盤點損耗與財務報表2026-12-05-規劃pr-2-92-13)） | 規劃中 |
+| 2-11 | 盤點：全盤與部分盤點、盲盤、依差異調整庫存（盤點期間照常營業）、盤點與確認分開、差異門檻要老闆確認（[PR 說明](docs/2-11-盤點.md)） | ✅ 完成 |
+| 2-12～2-13 | 財務報表：實際 vs 理論食材成本、損益表（依美國餐飲業統一會計制度 USAR），依單店、中型、大型連鎖帶入不同的預設值（[規劃](docs/階段2設計文件.md#39-盤點損耗與財務報表2026-12-05-規劃pr-2-92-13)） | 規劃中 |
 
 **設計原則**：同一套系統要讓大型連鎖與中小型餐廳都能使用、可依需求調整，每條業務規則都先參考業界做法（見設計文件「設計原則」一節）。
 
@@ -292,9 +302,9 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ## 測試
 
-448 個測試（另有 1 個畫面示範，預設略過）：
+524 個測試（另有 1 個畫面示範，預設略過）：
 
-- **439 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間與報表期間換算的 81 個單元測試不需要資料庫
+- **515 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間與報表期間換算的 81 個單元測試不需要資料庫
 - **9 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程
 
 **出餐扣庫存**（5 個，直接呼叫 Service）：
@@ -396,7 +406,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ```bash
 docker compose up -d   # 整合測試與 E2E 都需要 SQL Server
-dotnet test            # 一次執行全部 448 個測試
+dotnet test            # 一次執行全部 524 個測試
 ```
 
 ## 本機執行
@@ -438,16 +448,17 @@ src/InventoryApi/
 ├─ Controllers/   AuthController（登入）、IngredientsController、ProductsController、PurchaseOrdersController、
 │                 ApprovalPoliciesController（核准規則）、SettingsController（系統設定）、
 │                 StockLevelCampaignsController（庫存活動）、StockLevelHistoryController（標準量修改紀錄）、
-│                 ReportsController（營運報表）、WasteController（損耗）、ServeController（出餐）、ApiControllerBase（共用：把 Service 結果轉成 HTTP 回應）
+│                 ReportsController（營運報表）、WasteController（損耗）、InventoryCountsController（盤點）、ServeController（出餐）、ApiControllerBase（共用：把 Service 結果轉成 HTTP 回應）
 ├─ Services/      InventoryService（出餐扣庫存）、ProductService（商品與配方）、PurchaseOrderService（叫貨單）、
 │                 ApprovalPolicyService（核准規則管理）、ApprovalPolicyEvaluator（核准層級判斷，純邏輯）、
 │                 StockLevelService（庫存標準量、活動、修改紀錄）、StockLevelSnapshot（建議叫貨量的計算，純邏輯）、
-│                 GoodsReceiptService（收貨入庫）、WasteService（損耗登記）、ReportService（營運報表）、DapperReportService（每日營運快報的 Dapper 版本）、
+│                 GoodsReceiptService（收貨入庫）、WasteService（損耗登記）、InventoryCountService（盤點：快照、盲盤、內控）、ReportService（營運報表）、DapperReportService（每日營運快報的 Dapper 版本）、
 │                 DailySummaryBuilder（快報的組裝，兩個版本共用）、
 │                 TaipeiCalendar（台灣時間的週界）、ServiceResult（共用的業務結果型別）
 ├─ Models/        Store、AppUser、Ingredient、Product、RecipeItem、StockLog、ServeRecord、
 │                 PurchaseOrder（含狀態轉換規則）、PurchaseOrderLine、StoreApprovalPolicy、SystemSetting、
-│                 StockLevelCampaign（含品項）、StockLevelChangeLog、GoodsReceipt（收貨單，含實收與拒收）
+│                 StockLevelCampaign（含品項）、StockLevelChangeLog、GoodsReceipt（收貨單，含實收與拒收）、
+│                 InventoryCount（盤點單，含品項與參與者）
 ├─ Dtos/          請求與回應 DTO、欄位驗證（含小數位數驗證 DecimalPlacesAttribute）
 ├─ Data/          AppDbContext（關聯、約束名稱、種子資料）、DbErrors（辨識約束違反）、
 │                 UtcDateTimeConverter（讀出的時間一律標成 UTC）、StoreLock（門市層級的應用程式鎖）
@@ -475,6 +486,7 @@ tests/InventoryApi.Tests/
 ├─ RestaurantProfileTests.cs   餐廳規模與業態設定、報表期間
 ├─ ReportingCalendarTests.cs   報表期間與建議值的單元測試
 ├─ WasteTests.cs               損耗登記、損耗報表、重送只扣一次
+├─ InventoryCountTests.cs      盤點：快照、盲盤、內控（分開確認、門檻、取消與手動調整）、寫入順序
 ├─ TaipeiCalendarTests.cs      台灣時間換算的單元測試
 └─ TestStores.cs、WeekBoundary.cs 建立獨立測試門市；避開週界的輔助工具
 tests/InventoryApi.E2E/
