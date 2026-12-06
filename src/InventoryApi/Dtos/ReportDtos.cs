@@ -66,21 +66,27 @@ public record ProductSalesRow(
 /// <summary>食材消耗的一列（GET /api/reports/consumption），依理論成本由高到低</summary>
 /// <param name="TheoreticalUsage">理論用量：出餐依配方扣除的數量（照配方「應該」用掉多少）</param>
 /// <param name="ReceivedQty">期間內收貨入庫的數量</param>
-/// <param name="AdjustedQty">期間內手動調整庫存的合計（負數＝調少，例如盤點短少）。進貨 − 理論用量 ＋ 調整 ＝ 庫存變化</param>
+/// <param name="AdjustedQty">期間內手動調整庫存的合計（負數＝調少，例如修正輸入錯誤）</param>
+/// <param name="CountVarianceQty">期間內確認盤點的差異合計（PR 2-11；負數＝盤點短少，也就是無法解釋的差異）</param>
 /// <param name="TheoreticalCost">理論成本＝Σ（每次出餐的用量 × 當時的食材單價）；與商品銷售排行的食材成本使用相同的基準</param>
 public record ConsumptionRow(
     int IngredientId, int StoreId, string Name, string Unit,
     decimal TheoreticalUsage, decimal ReceivedQty, decimal AdjustedQty, decimal TheoreticalCost,
-    decimal WastedQty, decimal WasteCost);   // 損耗（PR 2-10）：進貨 − 用量 − 損耗 ＋ 調整 ＝ 庫存變化
+    decimal WastedQty, decimal WasteCost,    // 損耗（PR 2-10）
+    decimal CountVarianceQty, decimal CountVarianceCost);   // 進貨 − 用量 − 損耗 ＋ 調整 ＋ 盤點差異 ＝ 庫存變化
 
 /// <summary>
 /// 低庫存清單的一列（GET /api/reports/low-stock）：今天有效的安全庫存（活動期間是活動的值）以下的食材。
 /// 只有數量、沒有金額，員工也看得到（現場人員需要知道該補什麼）
 /// </summary>
+/// <remarks>
+/// 盲盤（PR 2-11，見 InventoryCountService.StockVisibilityFor）：員工的清單在盤點中不列出盤點單上的食材
+/// （列出就透露「庫存低於安全庫存」）；待確認時列出但不含數字（stock、suggestedOrderQty 為 null，stockHiddenForCount 為 true）
+/// </remarks>
 public record LowStockRow(
     int IngredientId, int StoreId, string Name, string Unit,
-    decimal Stock, decimal SafetyStock, decimal MaxStockQty,
-    decimal PendingQty, decimal InTransitQty, decimal? SuggestedOrderQty, string? CampaignName);
+    decimal? Stock, decimal SafetyStock, decimal MaxStockQty,
+    decimal PendingQty, decimal InTransitQty, decimal? SuggestedOrderQty, string? CampaignName, bool StockHiddenForCount);
 
 // ==================== 連鎖總部報表（PR 2-5b） ====================
 

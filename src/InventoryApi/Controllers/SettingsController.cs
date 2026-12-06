@@ -37,6 +37,10 @@ public class SettingsController(AppDbContext db, TimeProvider clock) : Controlle
             settings.TargetFoodCostPercent = food;
         if (req.TargetLaborCostPercent is decimal labor)
             settings.TargetLaborCostPercent = labor;
+        if (req.RequireSeparateCountConfirmer is bool separate)
+            settings.RequireSeparateCountConfirmer = separate;
+        if (req.CountVarianceApprovalPercent is decimal threshold)
+            settings.CountVarianceApprovalPercent = threshold;
 
         if (req.ReportingPeriod == nameof(ReportingPeriodType.CalendarMonth))
         {
@@ -58,7 +62,8 @@ public class SettingsController(AppDbContext db, TimeProvider clock) : Controlle
     });
 
     /// <summary>
-    /// 套用規模與業態的建議值（PR 2-9）：記下規模與業態，跟規模、業態有關的項目（老闆可不可以建單、成本目標值）回到建議值；
+    /// 套用規模與業態的建議值（PR 2-9）：記下規模與業態，跟規模、業態有關的項目（老闆可不可以建單、成本目標值、
+    /// PR 2-11 的盤點管控：盤點與確認分開、差異門檻）回到建議值，自己調過的值會被重設；
     /// 報表期間和規模、業態無關，不會被重設。之後仍可以用 PUT 個別調整，回應的 customizations 會列出和建議值不同的項目
     /// </summary>
     [HttpPost("preset")]

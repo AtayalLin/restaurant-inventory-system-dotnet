@@ -47,7 +47,7 @@ public class ReportsController(ReportService reports) : ControllerBase
     public async Task<IActionResult> LowStock([FromQuery] int? storeId)
     {
         var (store, error) = await reports.ResolveStoreAsync(User.GetStoreScope(), storeId);
-        return error is not null ? Problem(statusCode: 400, title: error) : Ok(await reports.LowStockAsync(store));
+        return error is not null ? Problem(statusCode: 400, title: error) : Ok(await reports.LowStockAsync(store, User.CanReviewInventoryCounts()));
     }
 
     // ---------- 連鎖總部報表（PR 2-5b）：都有金額，限老闆與店長（店長只看自己門市） ----------

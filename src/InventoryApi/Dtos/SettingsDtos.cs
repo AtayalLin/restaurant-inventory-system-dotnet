@@ -11,12 +11,14 @@ public record SettingsResponse(
     string Scale, string BusinessType, bool OwnerCanCreatePurchaseOrders,
     string ReportingPeriod, DateOnly? PeriodAnchorDate,
     decimal TargetFoodCostPercent, decimal TargetLaborCostPercent, decimal TargetPrimeCostPercent,
+    bool RequireSeparateCountConfirmer, decimal CountVarianceApprovalPercent,
     IReadOnlyList<string> Customizations)
 {
     public static SettingsResponse From(SystemSetting s) => new(
         s.Scale.ToString(), s.BusinessType.ToString(), s.OwnerCanCreatePurchaseOrders,
         s.ReportingPeriod.ToString(), s.PeriodAnchorDate,
         s.TargetFoodCostPercent, s.TargetLaborCostPercent, s.TargetFoodCostPercent + s.TargetLaborCostPercent,
+        s.RequireSeparateCountConfirmer, s.CountVarianceApprovalPercent,
         RestaurantPresets.Customizations(s));
 }
 
@@ -42,10 +44,18 @@ public class SettingsRequest : IValidatableObject
     [Range(typeof(decimal), "0", "100", ErrorMessage = "人事成本率目標必須在 0～100 之間"), DecimalPlaces(1)]
     public decimal? TargetLaborCostPercent { get; set; }
 
+    /// <summary>盤點的人不能自己確認（PR 2-11）</summary>
+    public bool? RequireSeparateCountConfirmer { get; set; }
+
+    /// <summary>盤點差異的門檻（%）：0＝不設門檻（PR 2-11）</summary>
+    [Range(typeof(decimal), "0", "100", ErrorMessage = "盤點差異門檻必須在 0～100 之間（0＝不設門檻）"), DecimalPlaces(1)]
+    public decimal? CountVarianceApprovalPercent { get; set; }
+
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (OwnerCanCreatePurchaseOrders is null && ReportingPeriod is null && PeriodAnchorDate is null
-            && TargetFoodCostPercent is null && TargetLaborCostPercent is null)
+            && TargetFoodCostPercent is null && TargetLaborCostPercent is null
+            && RequireSeparateCountConfirmer is null && CountVarianceApprovalPercent is null)
             yield return new ValidationResult("請至少提供一項要修改的設定");
         if (PeriodAnchorDate is { } anchor && (anchor.Year < ReportingCalendar.MinYear || anchor.Year > ReportingCalendar.MaxYear))
             yield return new ValidationResult($"periodAnchorDate 必須在 {ReportingCalendar.MinYear}～{ReportingCalendar.MaxYear} 年之間",

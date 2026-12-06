@@ -20,10 +20,16 @@ public class WasteService(AppDbContext db, TimeProvider clock)
     private const int MaxListRows = 500;
 
     /// <summary>登記損耗：全部的品項都扣得到才寫入，任何一項不夠就整批不扣</summary>
+    /// <remarks>
+    /// 盤點期間照常可以登記（連鎖的大差異可能要等老闆好幾天，不能擋住現場作業）。損耗的時間是登記當下：
+    /// 數完之後才登記的損耗，視為盤點之後才發生，確認時不會抵掉盤點差異。盤點之前就丟掉、事後才補登的，
+    /// 會同時記成損耗與盤點短少——請在盤點前登記，或退回重盤（已知限制，見設計文件 3.9）
+    /// </remarks>
     /// <param name="storeScope">店長、員工的門市（Token）；老闆為 null，要在請求中指定門市</param>
     /// <param name="byOwner">老闆登記：跟著系統設定「老闆可以建單」（老闆參與日常作業）；大型連鎖的總部不登記現場的損耗</param>
+    /// <param name="canReviewCounts">能否檢視盤點差異；不能的人（員工）在盲盤期間，超過庫存的訊息不寫出盤點中食材的庫存</param>
     public async Task<ServiceResult<List<WasteEntryResponse>>> LogAsync(WasteRequest req, int? storeScope, int userId, bool byOwner,
-        bool canSeeCosts)
+        bool canSeeCosts, bool canReviewCounts)
     {
         // 先檢查「能不能登記」，再檢查內容：系統不允許老闆參與時，直接告訴老闆（與建單相同的順序）
         if (byOwner && !(await db.GetSystemSettingAsync()).OwnerCanCreatePurchaseOrders)
@@ -73,12 +79,21 @@ public class WasteService(AppDbContext db, TimeProvider clock)
         // 真正的保證在下面的 UPDATE 條件：檢查之後若剛好有人出餐扣了庫存，UPDATE 影響 0 筆就整批回滾
         var shortages = totals.Where(t => t.Value > ingredients[t.Key].Stock).ToList();
         if (shortages.Count > 0)
+        {
+            // 盲盤（PR 2-11）：盤點中食材的庫存不寫進訊息，否則登記一筆很大的損耗就能問出確切的系統數量
+            // （「超過庫存」本身仍透露範圍，見 ServeController.HideCountedStockAsync 的已知限制）
+            var hidden = canReviewCounts
+                ? []
+                : (await InventoryCountService.OpenCountStatusesAsync(db, shortages.Select(t => t.Key).ToList())).Keys.ToHashSet();   // 盤點中、待確認都不給數字
             return Fail(ResultStatus.Unprocessable, "以下食材的損耗超過系統庫存（系統庫存可能不準，請先盤點或調整庫存）：" +
                 string.Join("；", shortages.Select(t =>
                 {
                     var i = ingredients[t.Key];
-                    return string.Create(CultureInfo.InvariantCulture, $"{i.Name} 損耗 {t.Value:0.##}{i.Unit}、庫存 {i.Stock:0.##}{i.Unit}");
+                    return hidden.Contains(i.Id)
+                        ? string.Create(CultureInfo.InvariantCulture, $"{i.Name} 損耗 {t.Value:0.##}{i.Unit}（盤點中，不顯示庫存）")
+                        : string.Create(CultureInfo.InvariantCulture, $"{i.Name} 損耗 {t.Value:0.##}{i.Unit}、庫存 {i.Stock:0.##}{i.Unit}");
                 })));
+        }
 
         var now = clock.GetUtcNow().UtcDateTime;
         var logs = lines.Select(l =>
@@ -100,24 +115,12 @@ public class WasteService(AppDbContext db, TimeProvider clock)
             };
         }).ToList();
 
-        db.StockLogs.AddRange(logs);
-        try
-        {
-            await db.SaveChangesAsync();
-        }
-        catch (DbUpdateException ex) when (req.RequestId is not null && ex.IsViolationOf(AppDbContext.UxStockLogRequest))
-        {
-            // 兩個相同編號的請求同時進來：都檢查不到對方，後寫入的被唯一索引擋下（第二道防線），回傳先寫入的那一次
-            await transaction.RollbackAsync();
-            db.ChangeTracker.Clear();
-            return await ExistingAsync(req.RequestId.Value, lines, storeId.Value, userId, canSeeCosts)
-                   ?? throw new InvalidOperationException("請求編號重複，但找不到先前的損耗紀錄");
-        }
-
         // 庫存以單一 UPDATE 原子地扣掉（Stock = Stock − 損耗），與收貨相同的做法：
         // - 不「讀出 → 相減 → 寫回」：同時出餐或收貨時會蓋掉對方的異動
         // - 「扣完不能小於 0」寫在 UPDATE 的條件裡：影響 0 筆代表剛被別人扣掉，整批回滾（交易在離開時自動回滾）
         // - 依食材 Id 由小到大更新：兩批損耗依不同順序更新同樣的食材會死結
+        // - 先改庫存、再寫異動紀錄（PR 2-11，所有改庫存的操作都一樣）：盤點取快照時鎖住食材，
+        //   被擋住的操作一定還沒寫紀錄，之後寫的紀錄 Id 也一定比快照看到的大（InventoryCountTests 驗證順序）
         foreach (var (ingredientId, quantity) in totals.OrderBy(t => t.Key))
         {
             var updated = await db.Ingredients
@@ -132,6 +135,20 @@ public class WasteService(AppDbContext db, TimeProvider clock)
                     : Fail(ResultStatus.Invalid, $"{name} 剛被刪除，整批沒有登記，請重新整理後再試");
             }
         }
+        db.StockLogs.AddRange(logs);
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException ex) when (req.RequestId is not null && ex.IsViolationOf(AppDbContext.UxStockLogRequest))
+        {
+            // 兩個相同編號的請求同時進來：都檢查不到對方，後寫入的被唯一索引擋下（第二道防線），回傳先寫入的那一次
+            await transaction.RollbackAsync();
+            db.ChangeTracker.Clear();
+            return await ExistingAsync(req.RequestId.Value, lines, storeId.Value, userId, canSeeCosts)
+                   ?? throw new InvalidOperationException("請求編號重複，但找不到先前的損耗紀錄");
+        }
+
         await transaction.CommitAsync();
 
         var createdBy = await db.Users.Where(u => u.Id == userId).Select(u => u.Username).SingleOrDefaultAsync();

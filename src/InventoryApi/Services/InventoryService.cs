@@ -8,7 +8,8 @@ namespace InventoryApi.Services;
 public enum ServeStatus { Success, ProductNotFound, InsufficientStock, Conflict }
 
 /// <summary>庫存不足的明細：哪個食材、需要多少、目前有多少</summary>
-public record Shortage(int IngredientId, string Name, decimal Required, decimal Available);
+/// <param name="Available">目前的庫存；盲盤（PR 2-11）時，不能檢視盤點差異的人收到 null（由 ServeController 隱藏）</param>
+public record Shortage(int IngredientId, string Name, decimal Required, decimal? Available);
 
 /// <summary>出餐結果；庫存不足時附上所有不足項目</summary>
 public record ServeResult(ServeStatus Status, List<Shortage>? Shortages = null);

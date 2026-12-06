@@ -114,18 +114,18 @@ public class GoodsReceiptService(AppDbContext db, TimeProvider clock)
         db.Entry(order).Property(o => o.Status).IsModified = true;
 
         await using var transaction = await db.Database.BeginTransactionAsync();
-        try
-        {
-            await db.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return Fail(ResultStatus.Conflict, ConcurrentEditMessage);   // 交易在離開時自動回滾
-        }
-
+        // 先鎖住叫貨單並比對版本號：庫存要先改（見下面），重複送出的請求若等到 SaveChanges 才被樂觀鎖擋下，
+        // 庫存接近上限時會先得到「超過上限」的 422，而不是應有的 409。同一張單的兩筆收貨也因此依序執行
+        var currentVersion = await db.Database.SqlQuery<byte[]>(
+            $"SELECT RowVersion AS Value FROM PurchaseOrders WITH (UPDLOCK, ROWLOCK) WHERE Id = {order.Id}").SingleAsync();
+        if (!currentVersion.SequenceEqual(req.RowVersion!))
+            return Fail(ResultStatus.Conflict, ConcurrentEditMessage);
         // 庫存以單一 UPDATE 原子地加上去（Stock = Stock + 實收），而不是「讀出 → 相加 → 寫回」：
         // 收貨的同時廚房可能正在出餐扣庫存，讀出再寫回會把對方扣掉的量蓋掉（RaceConditionTests 重現過）。
-        // 與上面的寫入在同一個交易中：任何一步失敗，收貨單、已收數量、庫存全部一起回滾
+        // 與下面的寫入在同一個交易中：任何一步失敗，收貨單、已收數量、庫存全部一起回滾
+        // - 先改庫存、再寫收貨單與異動紀錄（PR 2-11，所有改庫存的操作都一樣）：盤點取快照時鎖住食材，
+        //   被擋住的操作一定還沒寫紀錄，之後寫的紀錄 Id 也一定比快照看到的大（InventoryCountTests 驗證順序）。
+        //   之後的版本號檢查失敗（重複送出）時，整個交易回滾，庫存的更新也一起取消
         // - 依食材 Id 由小到大更新（與出餐相同的加鎖順序）：兩筆收貨各自依前端送來的順序更新，
         //   一個鎖了 A 等 B、另一個鎖了 B 等 A，就會死結
         // - 上限條件寫在 UPDATE 裡：前面的檢查讀的是載入時的庫存，同時有別的收貨入庫時可能已經過期；
@@ -138,6 +138,14 @@ public class GoodsReceiptService(AppDbContext db, TimeProvider clock)
             if (updated == 0)
                 return Fail(ResultStatus.Unprocessable, string.Create(CultureInfo.InvariantCulture,
                     $"{orderLines[line.IngredientId].Ingredient!.Name} 的庫存會超過系統上限 {MaxQuantity:#,0.##}"));
+        }
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Fail(ResultStatus.Conflict, ConcurrentEditMessage);   // 交易在離開時自動回滾（庫存的更新也一起取消）
         }
         await transaction.CommitAsync();
 

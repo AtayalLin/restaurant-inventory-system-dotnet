@@ -88,7 +88,7 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
         await transaction.CommitAsync();
 
         // 201 Created，並在 Location 標頭附上新資源的網址
-        return CreatedAtAction(nameof(GetById), new { id = ingredient.Id }, ToResponse(ingredient, level));
+        return CreatedAtAction(nameof(GetById), new { id = ingredient.Id }, await ToResponseAsync(ingredient, level));
     }
 
     // PUT /api/ingredients/1：修改食材（含樂觀鎖檢查）
@@ -133,11 +133,27 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
             return Problem(statusCode: 400, title: invalidLevel);
         // 標準量有變動時留紀錄，和食材的修改在同一次 SaveChanges 寫入
         stockLevels.LogIngredientChange(ingredient, oldSafetyStock, oldMaxStockQty, User.GetUserId());
-        // 手動調整庫存（例如盤點短少）也寫一筆異動紀錄（PR 2-5）：食材消耗報表的「進貨 − 用量 ＋ 調整」才等於庫存變化，
+        // 手動調整庫存（例如修正輸入錯誤）也寫一筆異動紀錄（PR 2-5）：食材消耗報表的「進貨 − 用量 ＋ 調整」才等於庫存變化，
         // 帳上看得出「少了 300g 是手動調整的」
         // 單價用調整「之前」的值：同一次修改同時改了單價時，調整的是原本單價下的庫存
         if (ingredient.Stock != oldStock)
+        {
+            // 盤點進行中（PR 2-11）不能手動調整庫存：確認盤點時是「目前庫存 ＋（盤點數量 − 輸入時的系統數量）」，
+            // 輸入之後再手動改成盤點數量，差異會被算兩次（例如 100 → 盤到 80，手動改成 80，確認後變 60）。
+            // 盤點的差異請由確認盤點調整；數錯了請退回重盤或取消盤點
+            // （只擋「已經在盤點單上」的食材：檢查與寫入之間剛好開始盤點，也要等有人實際數完才會產生快照，中間隔著人工操作）
+            if ((await InventoryCountService.OpenCountStatusesAsync(db, [id])).Count > 0)
+                return Problem(statusCode: 409, title: "這項食材正在盤點，不能手動調整庫存；差異會在確認盤點時調整，數錯了請退回重盤或取消盤點");
+            // 開啟盤點管控（盤點與確認分開，或差異門檻大於 0；大型連鎖預設）時，店長不能手動調整庫存，只能透過盤點：
+            // 否則店長可以取消超過門檻的盤點、再手動改成盤點數量，老闆沒經手，差異也不會記成「盤點差異」
+            if (User.GetStoreScope() is not null)
+            {
+                var settings = await db.GetSystemSettingAsync();
+                if (settings.RequireSeparateCountConfirmer || settings.CountVarianceApprovalPercent > 0)
+                    return Problem(statusCode: 403, title: "已開啟盤點管控：庫存請透過盤點調整（差異超過門檻由老闆確認），店長不能手動修改庫存");
+            }
             db.StockLogs.Add(AdjustmentLog(ingredient.Id, ingredient.Stock - oldStock, oldUnitCost, "手動調整庫存"));
+        }
         var level = await stockLevels.GetSnapshotAsync(ingredient);   // 與新增相同：寫入之前算好
 
         try
@@ -155,7 +171,7 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
             return Problem(statusCode: 409, title: DuplicateNameMessage);
         }
 
-        return ToResponse(ingredient, level);
+        return await ToResponseAsync(ingredient, level);
     }
 
     // DELETE /api/ingredients/1：刪除食材（配方使用中則拒絕）
@@ -174,6 +190,7 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
         const string usedByRecipe = "此食材仍被商品配方使用，無法刪除";
         const string usedByPurchaseOrder = "此食材已用於叫貨單，無法刪除";
         const string usedByCampaign = "此食材已用於庫存活動，請先從活動中移除（或刪除已結束的活動）";
+        const string usedByCount = "此食材在進行中或已完成的盤點單上，或在已取消的盤點單上輸入過數量；盤點單是紀錄，必須保留，因此無法刪除";
         const string hasStockLogs = "此食材已有出餐、進貨或損耗紀錄，刪除後報表會缺少它的歷史資料，因此無法刪除；" +
                                     "如果不再使用，可以把安全庫存設為 0，就不會出現在低庫存清單";
         if (await db.RecipeItems.AnyAsync(r => r.IngredientId == id))
@@ -183,6 +200,18 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
             return Problem(statusCode: 409, title: usedByPurchaseOrder);
         if (await db.StockLevelCampaignItems.AnyAsync(i => i.IngredientId == id))
             return Problem(statusCode: 409, title: usedByCampaign);
+        // 盤點（PR 2-11）：進行中或已完成的盤點單、或已經輸入過數量的品項都是紀錄，不能刪；外鍵是第二道防線。
+        // 已取消、從來沒數過的品項不算（例如建錯食材後開始全盤、發現後取消）：跟著食材一起刪除，否則全盤一次會把所有食材鎖死。
+        // 已取消的盤點單不能再輸入數量，所以檢查之後這些品項不會變成「數過」
+        // 退回過的已取消單也算紀錄：退回時要重盤的品項被清空，看不出曾經數過
+        if (await db.InventoryCountLines.AnyAsync(l => l.IngredientId == id
+                && (l.CountedQty != null || db.InventoryCounts.Any(c => c.Id == l.InventoryCountId
+                    && (c.Status != InventoryCountStatus.Cancelled || c.ReturnedAt != null)))))
+            return Problem(statusCode: 409, title: usedByCount);
+        // 刪除時用同樣的條件：檢查之後剛好開始的盤點，它的品項不會被一起刪掉，而是由外鍵擋下刪除食材（409）
+        db.InventoryCountLines.RemoveRange(await db.InventoryCountLines.Where(l => l.IngredientId == id && l.CountedQty == null
+                && db.InventoryCounts.Any(c => c.Id == l.InventoryCountId && c.Status == InventoryCountStatus.Cancelled && c.ReturnedAt == null))
+            .ToListAsync());
         // 出餐、進貨與損耗（PR 2-10）紀錄是報表（食材消耗、損耗）的來源，與「有出餐紀錄的商品不能刪除」相同的原則（PR 2-5）。
         // 只在程式檢查、沒有外鍵。檢查之後、刪除之前冒出新紀錄的情況：
         // - 出餐、進貨：要有配方或叫貨單，兩者都有外鍵擋住刪除
@@ -193,12 +222,17 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
 
         // 只剩期初庫存與手動調整紀錄（例如建錯的食材）：跟著食材一起刪除，不留下指向不存在食材的紀錄。
         // 檢查之後若剛好有人調整了庫存，食材的版本號會改變，下面的刪除會被樂觀鎖擋下（409）
+        // 先鎖住食材再刪異動紀錄（PR 2-11，和所有改庫存的操作相同的順序）：盤點取快照時鎖住食材再讀紀錄，
+        // 刪除若先刪紀錄、再刪食材，盤點會讀不到（或等待）這些紀錄，刪除又因盤點單的外鍵回滾，快照就少算了期初庫存
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await db.Database.ExecuteSqlAsync($"SELECT Id FROM Ingredients WITH (UPDLOCK, ROWLOCK, INDEX(PK_Ingredients)) WHERE Id = {id}");
         db.StockLogs.RemoveRange(await db.StockLogs.Where(l => l.IngredientId == id).ToListAsync());
 
         db.Ingredients.Remove(ingredient);
         try
         {
             await db.SaveChangesAsync();
+            await transaction.CommitAsync();
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -208,6 +242,11 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
             return await db.Ingredients.AnyAsync(i => i.Id == id)
                 ? Problem(statusCode: 409, title: "資料已被其他人修改，請重新整理後再試")
                 : NotFound();
+        }
+        catch (DbUpdateException ex) when (ex.IsViolationOf(AppDbContext.FkInventoryCountLineIngredient))
+        {
+            // 檢查之後、刪除之前，剛好有人開始了包含這項食材的盤點 → 409 而不是 500
+            return Problem(statusCode: 409, title: usedByCount);
         }
         catch (DbUpdateException ex) when (ex.IsViolationOf(AppDbContext.FkRecipeItemIngredient))
         {
@@ -293,14 +332,23 @@ public class IngredientsController(AppDbContext db, StockLevelService stockLevel
     private async Task<List<IngredientResponse>> ToResponsesAsync(List<Ingredient> ingredients)
     {
         var levels = await stockLevels.GetSnapshotsAsync(ingredients);
-        return ingredients.Select(i => IngredientResponse.From(i, levels[i.Id], User.CanSeeCosts())).ToList();
+        // 盲盤：盤點的人（員工）看不到進行中盤點單上食材的庫存
+        var open = User.CanReviewInventoryCounts()
+            ? []
+            : await InventoryCountService.OpenCountStatusesAsync(db, ingredients.Select(i => i.Id).ToList());
+        return ingredients.Select(i => IngredientResponse.From(i, levels[i.Id], User.CanSeeCosts(),
+            InventoryCountService.StockVisibilityFor(open.TryGetValue(i.Id, out var status) ? status : null))).ToList();
     }
 
     private async Task<IngredientResponse> ToResponseAsync(Ingredient ingredient) =>
-        ToResponse(ingredient, await stockLevels.GetSnapshotAsync(ingredient));
+        await ToResponseAsync(ingredient, await stockLevels.GetSnapshotAsync(ingredient));
 
-    private IngredientResponse ToResponse(Ingredient ingredient, StockLevelSnapshot level) =>
-        IngredientResponse.From(ingredient, level, User.CanSeeCosts());
+    private async Task<IngredientResponse> ToResponseAsync(Ingredient ingredient, StockLevelSnapshot level)
+    {
+        var open = User.CanReviewInventoryCounts() ? [] : await InventoryCountService.OpenCountStatusesAsync(db, [ingredient.Id]);
+        return IngredientResponse.From(ingredient, level, User.CanSeeCosts(),
+            InventoryCountService.StockVisibilityFor(open.TryGetValue(ingredient.Id, out var status) ? status : null));
+    }
 
     /// <summary>
     /// 目前使用者「看得到」的食材：老闆看全部，其他人只看自己門市。

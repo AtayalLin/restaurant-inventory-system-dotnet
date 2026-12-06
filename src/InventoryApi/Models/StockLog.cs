@@ -42,6 +42,9 @@ public class StockLog
     // 前端產生的請求編號（PR 2-10）：連點兩下或網路逾時後重送同一個損耗請求時，只扣一次庫存
     public Guid? RequestId { get; set; }
 
+    // 盤點差異連到盤點單（PR 2-11）：追查「這筆調整是哪一次盤點的結果」；其他類型為 null
+    public int? InventoryCountId { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;  // 一律存 UTC，顯示時再轉台灣時間
 }
 
@@ -52,6 +55,7 @@ public enum StockLogType
     Receive,   // 收貨入庫
     Adjust,    // 手動調整庫存（例如盤點短少，PR 2-5）：消耗報表才對得起帳
     Waste,     // 損耗（PR 2-10）：過期、掉落、做錯等「已知原因」的損失，和無法解釋的差異分開
+    Count,     // 盤點差異（PR 2-11）：盤點數量和系統數量的差，是差異報表裡「無法解釋的差異」的來源
 }
 
 /// <summary>

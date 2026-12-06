@@ -20,7 +20,8 @@ public class WasteController(WasteService waste, ReportService reports) : ApiCon
     [HttpPost]
     public async Task<IActionResult> Log(WasteRequest req)
     {
-        var result = await waste.LogAsync(req, User.GetStoreScope(), User.GetUserId(), User.IsInRole(Roles.Owner), User.CanSeeCosts());
+        var result = await waste.LogAsync(req, User.GetStoreScope(), User.GetUserId(), User.IsInRole(Roles.Owner), User.CanSeeCosts(),
+            User.CanReviewInventoryCounts());
         return ToActionResult(result, entries => StatusCode(201, entries));
     }
 

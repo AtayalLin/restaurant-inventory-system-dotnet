@@ -294,6 +294,176 @@ namespace InventoryApi.Migrations
                         });
                 });
 
+            modelBuilder.Entity("InventoryApi.Models.InventoryCount", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CancelledByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ConfirmedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("ConfirmedByCounter")
+                        .HasColumnType("bit");
+
+                    b.Property<int?>("ConfirmedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<bool>("OwnerApprovalRequired")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ReturnOrCancelReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("ReturnReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime?>("ReturnedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ReturnedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("StartedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("StartedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int>("StoreId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("SubmittedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("SubmittedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CancelledByUserId");
+
+                    b.HasIndex("ConfirmedByUserId");
+
+                    b.HasIndex("ReturnedByUserId");
+
+                    b.HasIndex("StartedByUserId");
+
+                    b.HasIndex("StoreId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_InventoryCounts_StoreId_Open")
+                        .HasFilter("[Status] IN ('InProgress', 'Submitted')");
+
+                    b.HasIndex("SubmittedByUserId");
+
+                    b.HasIndex("StoreId", "StartedAt");
+
+                    b.ToTable("InventoryCounts", t =>
+                        {
+                            t.HasCheckConstraint("CK_InventoryCounts_Scope", "[Scope] IN ('Full', 'Partial')");
+
+                            t.HasCheckConstraint("CK_InventoryCounts_Status", "[Status] IN ('InProgress', 'Submitted', 'Completed', 'Cancelled')");
+                        });
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.InventoryCountLine", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("CountedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CountedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("CountedQty")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<int>("IngredientId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("InventoryCountId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("SnapshotLogId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("SystemQty")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<decimal?>("UnitCost")
+                        .HasPrecision(10, 4)
+                        .HasColumnType("decimal(10,4)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CountedByUserId");
+
+                    b.HasIndex("IngredientId");
+
+                    b.HasIndex("InventoryCountId", "IngredientId")
+                        .IsUnique();
+
+                    b.ToTable("InventoryCountLines", t =>
+                        {
+                            t.HasCheckConstraint("CK_InventoryCountLines_Counted", "([CountedQty] IS NULL AND [SystemQty] IS NULL AND [CountedAt] IS NULL) OR ([CountedQty] IS NOT NULL AND [SystemQty] IS NOT NULL AND [CountedAt] IS NOT NULL AND [CountedQty] >= 0)");
+                        });
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.InventoryCountParticipant", b =>
+                {
+                    b.Property<int>("InventoryCountId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("InventoryCountId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("InventoryCountParticipants");
+                });
+
             modelBuilder.Entity("InventoryApi.Models.Product", b =>
                 {
                     b.Property<int>("Id")
@@ -816,6 +986,9 @@ namespace InventoryApi.Migrations
                     b.Property<int>("IngredientId")
                         .HasColumnType("int");
 
+                    b.Property<int?>("InventoryCountId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Note")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
@@ -854,6 +1027,9 @@ namespace InventoryApi.Migrations
 
                     b.HasIndex("GoodsReceiptId");
 
+                    b.HasIndex("InventoryCountId")
+                        .HasFilter("[InventoryCountId] IS NOT NULL");
+
                     b.HasIndex("IngredientId", "CreatedAt");
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("IngredientId", "CreatedAt"), new[] { "Change", "Type", "UnitCost" });
@@ -865,7 +1041,9 @@ namespace InventoryApi.Migrations
 
                     b.ToTable("StockLogs", t =>
                         {
-                            t.HasCheckConstraint("CK_StockLogs_Type", "[Type] IN ('Serve', 'Receive', 'Adjust', 'Waste')");
+                            t.HasCheckConstraint("CK_StockLogs_InventoryCount", "([Type] = 'Count' AND [InventoryCountId] IS NOT NULL) OR ([Type] <> 'Count' AND [InventoryCountId] IS NULL)");
+
+                            t.HasCheckConstraint("CK_StockLogs_Type", "[Type] IN ('Serve', 'Receive', 'Adjust', 'Waste', 'Count')");
 
                             t.HasCheckConstraint("CK_StockLogs_WasteReason", "([Type] = 'Waste' AND [WasteReason] IS NOT NULL AND [WasteReason] IN ('Expired', 'Dropped', 'PrepError', 'OverPrep', 'StaffMeal', 'Comp', 'Donation')) OR ([Type] <> 'Waste' AND [WasteReason] IS NULL)");
                         });
@@ -996,6 +1174,10 @@ namespace InventoryApi.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<decimal>("CountVarianceApprovalPercent")
+                        .HasPrecision(4, 1)
+                        .HasColumnType("decimal(4,1)");
+
                     b.Property<bool>("OwnerCanCreatePurchaseOrders")
                         .HasColumnType("bit");
 
@@ -1006,6 +1188,9 @@ namespace InventoryApi.Migrations
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<bool>("RequireSeparateCountConfirmer")
+                        .HasColumnType("bit");
 
                     b.Property<string>("Scale")
                         .IsRequired()
@@ -1034,6 +1219,8 @@ namespace InventoryApi.Migrations
                         {
                             t.HasCheckConstraint("CK_SystemSettings_BusinessType", "[BusinessType] IN ('QuickService', 'Beverage', 'FullService', 'Buffet')");
 
+                            t.HasCheckConstraint("CK_SystemSettings_CountVariance", "[CountVarianceApprovalPercent] BETWEEN 0 AND 100");
+
                             t.HasCheckConstraint("CK_SystemSettings_PeriodAnchor", "[ReportingPeriod] <> 'FourWeekPeriods' OR [PeriodAnchorDate] IS NOT NULL");
 
                             t.HasCheckConstraint("CK_SystemSettings_ReportingPeriod", "[ReportingPeriod] IN ('CalendarMonth', 'FourWeekPeriods')");
@@ -1048,8 +1235,10 @@ namespace InventoryApi.Migrations
                         {
                             Id = 1,
                             BusinessType = "FullService",
+                            CountVarianceApprovalPercent = 0m,
                             OwnerCanCreatePurchaseOrders = true,
                             ReportingPeriod = "CalendarMonth",
+                            RequireSeparateCountConfirmer = false,
                             Scale = "SingleStore",
                             TargetFoodCostPercent = 30m,
                             TargetLaborCostPercent = 30m
@@ -1109,6 +1298,85 @@ namespace InventoryApi.Migrations
                     b.HasOne("InventoryApi.Models.Store", null)
                         .WithMany()
                         .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.InventoryCount", b =>
+                {
+                    b.HasOne("InventoryApi.Models.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("CancelledByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("InventoryApi.Models.AppUser", "ConfirmedBy")
+                        .WithMany()
+                        .HasForeignKey("ConfirmedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("InventoryApi.Models.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("ReturnedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("InventoryApi.Models.AppUser", "StartedBy")
+                        .WithMany()
+                        .HasForeignKey("StartedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("InventoryApi.Models.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("InventoryApi.Models.AppUser", "SubmittedBy")
+                        .WithMany()
+                        .HasForeignKey("SubmittedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("ConfirmedBy");
+
+                    b.Navigation("StartedBy");
+
+                    b.Navigation("SubmittedBy");
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.InventoryCountLine", b =>
+                {
+                    b.HasOne("InventoryApi.Models.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("CountedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("InventoryApi.Models.Ingredient", "Ingredient")
+                        .WithMany()
+                        .HasForeignKey("IngredientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_InventoryCountLines_Ingredients_IngredientId");
+
+                    b.HasOne("InventoryApi.Models.InventoryCount", null)
+                        .WithMany("Lines")
+                        .HasForeignKey("InventoryCountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Ingredient");
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.InventoryCountParticipant", b =>
+                {
+                    b.HasOne("InventoryApi.Models.InventoryCount", null)
+                        .WithMany("Participants")
+                        .HasForeignKey("InventoryCountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("InventoryApi.Models.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -1317,6 +1585,11 @@ namespace InventoryApi.Migrations
                         .HasForeignKey("GoodsReceiptId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("InventoryApi.Models.InventoryCount", null)
+                        .WithMany()
+                        .HasForeignKey("InventoryCountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("GoodsReceipt");
                 });
 
@@ -1356,6 +1629,13 @@ namespace InventoryApi.Migrations
             modelBuilder.Entity("InventoryApi.Models.GoodsReceipt", b =>
                 {
                     b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.InventoryCount", b =>
+                {
+                    b.Navigation("Lines");
+
+                    b.Navigation("Participants");
                 });
 
             modelBuilder.Entity("InventoryApi.Models.Product", b =>

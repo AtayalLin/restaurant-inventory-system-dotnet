@@ -521,3 +521,56 @@ Authorization: Bearer {{token}}
 ###
 GET {{host}}/api/reports/waste?from=2026-12-01&to=2026-12-31
 Authorization: Bearer {{token}}
+
+### ==================== 盤點（PR 2-11） ====================
+# 流程：開始（盤點中）→ 輸入數量（可以分好幾次、好幾個人）→ 送出（待確認）→ 確認（依差異調整庫存）
+# 盲盤：盤點單上看不到系統數量；員工（盤點的人）在盤點期間，食材清單、低庫存清單與錯誤訊息也不顯示盤點中食材的庫存。
+# 老闆、店長是確認的人，本來就看得到庫存（叫貨要用）；要防止店長自己盤、自己照抄，請開啟「盤點與確認分開」（連鎖預設）
+# 系統數量＝輸入數量「那一刻」的庫存；確認時「庫存 ＋ 差異」，盤點期間的出餐、收貨不會被蓋掉
+
+### 60. 店長開始盤點：只盤高麗菜與豬肉片（部分盤點）；不送 ingredientIds＝全盤。同一家店同時只能有一張進行中的盤點
+# @name count
+POST {{host}}/api/inventory-counts
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "ingredientIds": [1, 2], "note": "每週盤高價食材" }
+
+@countId = {{count.response.body.id}}
+
+### 61. 輸入盤點數量（可以只送部分品項；同一項輸入不同的數量會覆蓋，數量沒變的項目不更新）
+# 先記在紙上、之後才輸入時，帶上實際數到的時間 countedAt：系統數量回推到那個時間（目前庫存 − 之後的異動），
+# 數完到輸入之間的出餐、收貨、損耗才不會被算成差異。不帶＝輸入當下；不能早於開始盤點、不能在未來
+PUT {{host}}/api/inventory-counts/{{countId}}/lines
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 1, "countedQty": 4450 }, { "ingredientId": 2, "countedQty": 2950, "countedAt": "{{$datetime iso8601}}" } ] }
+
+### 62. 送出（每一項都要有數量，否則 422 列出還沒盤的食材）
+# @name submitted
+POST {{host}}/api/inventory-counts/{{countId}}/submit
+Authorization: Bearer {{token}}
+
+### 63. 檢視差異：送出後店長看得到系統數量、差異、差異金額與差異 %；requiresOwnerApproval＝超過門檻要老闆確認
+GET {{host}}/api/inventory-counts/{{countId}}
+Authorization: Bearer {{token}}
+
+### 64. 確認並調整庫存（帶上檢視時的 rowVersion；中間有人退回又送出會回 409）
+# 大型連鎖預設：輸入數量或送出的人不能確認（403），差異超過 2% 要老闆確認（403）
+POST {{host}}/api/inventory-counts/{{countId}}/confirm
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "rowVersion": "{{submitted.response.body.rowVersion}}" }
+
+### 65. 盤點單列表（可依狀態篩選：InProgress、Submitted、Completed、Cancelled）
+GET {{host}}/api/inventory-counts?status=Completed&take=20
+Authorization: Bearer {{token}}
+
+### 66. 退回重盤（待確認 → 盤點中）與取消（完成前都可以，不調整庫存）都要填原因；這裡示範對已完成的單操作：應回 409
+POST {{host}}/api/inventory-counts/{{countId}}/cancel
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "reason": "示範：已完成的盤點不能取消" }

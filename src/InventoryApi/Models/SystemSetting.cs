@@ -40,6 +40,19 @@ public class SystemSetting
     [Microsoft.EntityFrameworkCore.Precision(4, 1)]
     public decimal TargetLaborCostPercent { get; set; } = 30m;
 
+    /// <summary>
+    /// 盤點的人不能自己確認（PR 2-11）：輸入數量或送出的人（包括老闆），不能確認同一張盤點單。
+    /// 大型連鎖預設開啟（內控：盤點與核對分開，GAO）；小店人手不足預設關閉，只標記起來
+    /// </summary>
+    public bool RequireSeparateCountConfirmer { get; set; }
+
+    /// <summary>
+    /// 盤點差異的門檻（%，小數一位；0＝不設）（PR 2-11）：差異金額（絕對值合計）占庫存價值超過這個比例時，
+    /// 要老闆確認。大型連鎖預設 2%（業界常說差異 2% 以內算控管良好）
+    /// </summary>
+    [Microsoft.EntityFrameworkCore.Precision(4, 1)]
+    public decimal CountVarianceApprovalPercent { get; set; }
+
     public int? UpdatedByUserId { get; set; }
     public DateTime? UpdatedAt { get; set; }
 }

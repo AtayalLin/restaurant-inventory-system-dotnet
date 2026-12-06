@@ -96,8 +96,11 @@ public class ReportService(AppDbContext db, StockLevelService stockLevels)
     // ==================== 食材消耗 ====================
 
     /// <summary>
-    /// 食材消耗：每項食材的理論用量（出餐依配方扣的量）、進貨量、調整量、損耗（PR 2-10）與理論成本，依理論成本由高到低。
-    /// 業界的「理論 vs 實際用量」需要盤點才算得出實際用量，列為後續功能
+    /// 食材消耗：每項食材的理論用量（出餐依配方扣的量）、進貨量、調整量、損耗（PR 2-10）、盤點差異（PR 2-11）與理論成本，
+    /// 依理論成本由高到低。每一種庫存異動都歸到一欄，各欄相加＝庫存變化（ReportTests 驗證）。
+    /// 例外：盤點差異依「盤點日」入帳（業界做法），盤點與確認跨期時（例如月底盤點、隔天確認），
+    /// 差異算在盤點那一期，庫存卻在確認時才變動，兩期各自不平；確認之後重查盤點那一期，數字會補上這筆差異。
+    /// 期初、期末盤點之間的「理論 vs 實際用量」報表在 PR 2-12
     /// </summary>
     public async Task<List<ConsumptionRow>> ConsumptionAsync(int? storeId, DateOnly from, DateOnly to)
     {
@@ -118,6 +121,9 @@ public class ReportService(AppDbContext db, StockLevelService stockLevels)
                 // 損耗（PR 2-10）：負數轉成正的數量；金額用登記當時的單價
                 Wasted = -g.Sum(x => x.Log.Type == StockLogType.Waste ? x.Log.Change : 0),
                 WasteCost = -g.Sum(x => x.Log.Type == StockLogType.Waste ? x.Log.Change * x.Log.UnitCost : 0),
+                // 盤點差異（PR 2-11）：保留正負（負數＝短少）；金額用輸入盤點數量當時的單價
+                Counted = g.Sum(x => x.Log.Type == StockLogType.Count ? x.Log.Change : 0),
+                CountedCost = g.Sum(x => x.Log.Type == StockLogType.Count ? x.Log.Change * x.Log.UnitCost : 0),
             })
             .ToListAsync();
 
@@ -125,7 +131,7 @@ public class ReportService(AppDbContext db, StockLevelService stockLevels)
         // 名稱用 Ordinal（逐字元）比較：預設的比較方式會隨伺服器的語系設定改變中文的先後順序
         return rows
             .Select(r => new ConsumptionRow(r.Id, r.StoreId, r.Name, r.Unit, r.Usage, r.Received, r.Adjusted, RoundMoney(r.Cost),
-                r.Wasted, RoundMoney(r.WasteCost)))
+                r.Wasted, RoundMoney(r.WasteCost), r.Counted, RoundMoney(r.CountedCost)))
             .OrderByDescending(r => r.TheoreticalCost).ThenBy(r => r.Name, StringComparer.Ordinal)
             .ThenBy(r => r.StoreId).ThenBy(r => r.IngredientId)
             .ToList();
@@ -184,21 +190,27 @@ public class ReportService(AppDbContext db, StockLevelService stockLevels)
     /// 低庫存清單：低於今天有效的安全庫存（活動期間是活動的值）的食材，附上建議叫貨量與未到貨數量。
     /// 計算規則與食材 API 相同（StockLevelSnapshot），兩邊的數字一定一致
     /// </summary>
-    public async Task<List<LowStockRow>> LowStockAsync(int? storeId)
+    /// <param name="canReviewCounts">能否檢視盤點差異；不能的人（員工）在盲盤期間看不到盤點單上食材的數字（見 LowStockRow）</param>
+    public async Task<List<LowStockRow>> LowStockAsync(int? storeId, bool canReviewCounts)
     {
         var ingredients = await db.Ingredients.AsNoTracking()
             .Where(i => storeId == null || i.StoreId == storeId)
             .ToListAsync();
         var levels = await stockLevels.GetSnapshotsAsync(ingredients);
+        var open = canReviewCounts
+            ? []
+            : await InventoryCountService.OpenCountStatusesAsync(db, ingredients.Select(i => i.Id).ToList());
+        StockVisibility Visibility(int id) => InventoryCountService.StockVisibilityFor(open.TryGetValue(id, out var status) ? status : null);
 
         return ingredients
-            .Where(i => levels[i.Id].BelowSafetyStock)
+            .Where(i => levels[i.Id].BelowSafetyStock && Visibility(i.Id) != StockVisibility.Hidden)
             .OrderBy(i => i.StoreId).ThenBy(i => i.Name, StringComparer.Ordinal).ThenBy(i => i.Id)   // 與食材消耗相同，順序固定
             .Select(i =>
             {
                 var s = levels[i.Id];
-                return new LowStockRow(i.Id, i.StoreId, i.Name, i.Unit, i.Stock, s.SafetyStock, s.MaxStockQty,
-                    s.PendingQty, s.InTransitQty, s.SuggestedOrderQty, s.CampaignName);
+                var hideNumbers = Visibility(i.Id) != StockVisibility.Visible;
+                return new LowStockRow(i.Id, i.StoreId, i.Name, i.Unit, hideNumbers ? null : i.Stock, s.SafetyStock, s.MaxStockQty,
+                    s.PendingQty, s.InTransitQty, hideNumbers ? null : s.SuggestedOrderQty, s.CampaignName, hideNumbers);
             })
             .ToList();
     }

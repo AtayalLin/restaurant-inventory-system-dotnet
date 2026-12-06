@@ -14,13 +14,18 @@ namespace InventoryApi.Services;
 /// - 飲料：食材 22%（台灣飲料店約 18%～25% 的中間值）；沒有找到飲料店的人事比例，沿用速食的 27%
 /// - 吃到飽：食材 38%（台灣吃到飽可達 40%）；人事 22%（自助式的人力較少；讓主要成本維持在業界 60% 左右，屬於推估）
 /// </para>
+/// <para>
+/// 規模 → 盤點（PR 2-11）：大型連鎖要求盤點的人不能自己確認、差異超過 2% 要老闆確認（業界常說實際與理論差異在營業額的 2% 以內算控管良好；
+/// 這裡借用同一個數字當盤點差異的起點，屬於預設值，可以調整）；單店、中型人手不足，只標記、不設門檻。
+/// </para>
 /// <para>報表期間一律預設自然月：台灣的上市櫃公司依證券交易法每月公告營收，營業稅也以月為單位，連鎖也多以月看報表；需要 13 期的連鎖再自己切換。</para>
 /// </remarks>
 public static class RestaurantPresets
 {
     /// <summary>建議值（不含規模與業態本身）</summary>
     public record Values(bool OwnerCanCreatePurchaseOrders, ReportingPeriodType ReportingPeriod, DateOnly? PeriodAnchorDate,
-        decimal TargetFoodCostPercent, decimal TargetLaborCostPercent);
+        decimal TargetFoodCostPercent, decimal TargetLaborCostPercent,
+        bool RequireSeparateCountConfirmer, decimal CountVarianceApprovalPercent);
 
     public static Values For(RestaurantScale scale, BusinessType businessType)
     {
@@ -37,7 +42,10 @@ public static class RestaurantPresets
             ReportingPeriod: ReportingPeriodType.CalendarMonth,
             PeriodAnchorDate: null,
             TargetFoodCostPercent: food,
-            TargetLaborCostPercent: labor);
+            TargetLaborCostPercent: labor,
+            // 盤點（PR 2-11）：大型連鎖要求盤點與確認分開、差異超過 2% 要老闆確認；單店、中型只標記、不設門檻
+            RequireSeparateCountConfirmer: scale == RestaurantScale.Chain,
+            CountVarianceApprovalPercent: scale == RestaurantScale.Chain ? 2.0m : 0m);
     }
 
     /// <summary>
@@ -52,6 +60,8 @@ public static class RestaurantPresets
         setting.OwnerCanCreatePurchaseOrders = values.OwnerCanCreatePurchaseOrders;
         setting.TargetFoodCostPercent = values.TargetFoodCostPercent;
         setting.TargetLaborCostPercent = values.TargetLaborCostPercent;
+        setting.RequireSeparateCountConfirmer = values.RequireSeparateCountConfirmer;
+        setting.CountVarianceApprovalPercent = values.CountVarianceApprovalPercent;
     }
 
     /// <summary>
@@ -67,6 +77,8 @@ public static class RestaurantPresets
         else if (setting.PeriodAnchorDate != values.PeriodAnchorDate) changed.Add("periodAnchorDate");
         if (setting.TargetFoodCostPercent != values.TargetFoodCostPercent) changed.Add("targetFoodCostPercent");
         if (setting.TargetLaborCostPercent != values.TargetLaborCostPercent) changed.Add("targetLaborCostPercent");
+        if (setting.RequireSeparateCountConfirmer != values.RequireSeparateCountConfirmer) changed.Add("requireSeparateCountConfirmer");
+        if (setting.CountVarianceApprovalPercent != values.CountVarianceApprovalPercent) changed.Add("countVarianceApprovalPercent");
         return changed;
     }
 }

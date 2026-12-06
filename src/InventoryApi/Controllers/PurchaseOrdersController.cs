@@ -30,9 +30,7 @@ public class PurchaseOrdersController(PurchaseOrderService orders, StockLevelSer
     [HttpGet]
     public async Task<IActionResult> GetAll([FromQuery] PurchaseOrderStatus? status, [FromQuery] int take = 50)
     {
-        // 文字以外的數字（例如 status=99）也能綁定成列舉，這裡擋下未定義的值
-        if (status is { } s && !Enum.IsDefined(s))
-            return Problem(statusCode: 400, title: "不支援的狀態");
+        // 未定義的狀態（例如 status=99）由 ASP.NET Core 的模型繫結擋下（400）；PR 2-11 突變測試發現原本這裡的檢查不會執行到，已移除
         // 筆數上限：單據會隨營運時間不斷累積，不限筆數的話回應會越來越慢（完整分頁留到階段 3 的前端）
         if (take is < 1 or > 200)
             return Problem(statusCode: 400, title: "take 必須介於 1～200");

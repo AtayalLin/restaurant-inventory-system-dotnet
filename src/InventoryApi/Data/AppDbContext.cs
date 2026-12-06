@@ -18,6 +18,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public const string FkPurchaseOrderLineIngredient = "FK_PurchaseOrderLines_Ingredients_IngredientId";
     public const string UxPurchaseOrderLineIngredient = "IX_PurchaseOrderLines_PurchaseOrderId_IngredientId";
     public const string UxStockLogRequest = "UX_StockLogs_RequestId";
+    public const string UxOpenInventoryCountPerStore = "UX_InventoryCounts_StoreId_Open";
+    public const string FkInventoryCountLineIngredient = "FK_InventoryCountLines_Ingredients_IngredientId";
     public const string UxDefaultPolicyPerStore = "IX_StoreApprovalPolicies_StoreId_Default";
     public const string FkCampaignItemIngredient = "FK_StockLevelCampaignItems_Ingredients_IngredientId";
     public const string FkCampaignItemCampaign = "FK_StockLevelCampaignItems_StockLevelCampaigns_CampaignId";
@@ -41,6 +43,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<StockLevelChangeLog> StockLevelChangeLogs => Set<StockLevelChangeLog>();
     public DbSet<GoodsReceipt> GoodsReceipts => Set<GoodsReceipt>();
     public DbSet<GoodsReceiptLine> GoodsReceiptLines => Set<GoodsReceiptLine>();
+    public DbSet<InventoryCount> InventoryCounts => Set<InventoryCount>();
+    public DbSet<InventoryCountLine> InventoryCountLines => Set<InventoryCountLine>();
+    public DbSet<InventoryCountParticipant> InventoryCountParticipants => Set<InventoryCountParticipant>();
 
     /// <summary>
     /// 讀取系統設定（只有一筆）。那一筆萬一不存在（例如被誤刪），採用模型的預設值，
@@ -185,6 +190,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                     $"[ReportingPeriod] <> '{nameof(ReportingPeriodType.FourWeekPeriods)}' OR [PeriodAnchorDate] IS NOT NULL");
                 t.HasCheckConstraint("CK_SystemSettings_Targets",
                     "[TargetFoodCostPercent] BETWEEN 0 AND 100 AND [TargetLaborCostPercent] BETWEEN 0 AND 100");
+                t.HasCheckConstraint("CK_SystemSettings_CountVariance", "[CountVarianceApprovalPercent] BETWEEN 0 AND 100");
             });
 
             // 預設值以「單店的小餐廳不用改任何設定就能使用」為原則（設計文件 3.7）。
@@ -202,6 +208,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 PeriodAnchorDate = null,
                 TargetFoodCostPercent = 30m,
                 TargetLaborCostPercent = 30m,
+                RequireSeparateCountConfirmer = false,
+                CountVarianceApprovalPercent = 0m,
             });
         });
 
@@ -298,6 +306,53 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             });
         });
 
+        // ---------- 盤點（PR 2-11） ----------
+        modelBuilder.Entity<InventoryCount>(count =>
+        {
+            count.Property(c => c.Scope).HasConversion<string>().HasMaxLength(20);
+            count.Property(c => c.Status).HasConversion<string>().HasMaxLength(20);
+            count.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_InventoryCounts_Scope",
+                    $"[Scope] IN ({string.Join(", ", Enum.GetNames<InventoryCountScope>().Select(n => $"'{n}'"))})");
+                t.HasCheckConstraint("CK_InventoryCounts_Status",
+                    $"[Status] IN ({string.Join(", ", Enum.GetNames<InventoryCountStatus>().Select(n => $"'{n}'"))})");
+            });
+            // 同一家門市同時只能有一張進行中（盤點中或待確認）的盤點：兩張同時盤同一項食材，確認時會調整兩次
+            count.HasIndex(c => c.StoreId).IsUnique()
+                .HasFilter($"[Status] IN ('{nameof(InventoryCountStatus.InProgress)}', '{nameof(InventoryCountStatus.Submitted)}')")
+                .HasDatabaseName(UxOpenInventoryCountPerStore);
+            count.HasIndex(c => new { c.StoreId, c.StartedAt });   // 盤點單列表（新的在前）
+            // 盤點單是紀錄，不能因為刪除門市或帳號而消失
+            count.HasOne<Store>().WithMany().HasForeignKey(c => c.StoreId).OnDelete(DeleteBehavior.Restrict);
+            count.HasOne(c => c.StartedBy).WithMany().HasForeignKey(c => c.StartedByUserId).OnDelete(DeleteBehavior.Restrict);
+            count.HasOne(c => c.SubmittedBy).WithMany().HasForeignKey(c => c.SubmittedByUserId).OnDelete(DeleteBehavior.Restrict);
+            count.HasOne(c => c.ConfirmedBy).WithMany().HasForeignKey(c => c.ConfirmedByUserId).OnDelete(DeleteBehavior.Restrict);
+            count.HasOne<AppUser>().WithMany().HasForeignKey(c => c.ReturnedByUserId).OnDelete(DeleteBehavior.Restrict);
+            count.HasOne<AppUser>().WithMany().HasForeignKey(c => c.CancelledByUserId).OnDelete(DeleteBehavior.Restrict);
+            count.HasMany(c => c.Lines).WithOne().HasForeignKey(l => l.InventoryCountId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<InventoryCountParticipant>(participant =>
+        {
+            participant.HasKey(p => new { p.InventoryCountId, p.UserId });   // 同一個人只記一次
+            participant.HasOne<InventoryCount>().WithMany(c => c.Participants).HasForeignKey(p => p.InventoryCountId).OnDelete(DeleteBehavior.Cascade);
+            participant.HasOne<AppUser>().WithMany().HasForeignKey(p => p.UserId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<InventoryCountLine>(line =>
+        {
+            line.HasIndex(l => new { l.InventoryCountId, l.IngredientId }).IsUnique();   // 同一張盤點單，同一項食材只有一列
+            // 用於盤點的食材不能刪除（程式先回 409，外鍵是第二道防線）：刪掉的話盤點單上會出現不存在的品項
+            line.HasOne(l => l.Ingredient).WithMany().HasForeignKey(l => l.IngredientId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName(FkInventoryCountLineIngredient);
+            line.HasOne<AppUser>().WithMany().HasForeignKey(l => l.CountedByUserId).OnDelete(DeleteBehavior.Restrict);
+            // 數量、快照、輸入時間要一起有或一起沒有；數量不可為負。全部用 IS NULL／IS NOT NULL 明確處理 NULL（檢查清單 D8）
+            line.ToTable(t => t.HasCheckConstraint("CK_InventoryCountLines_Counted",
+                "([CountedQty] IS NULL AND [SystemQty] IS NULL AND [CountedAt] IS NULL) OR " +
+                "([CountedQty] IS NOT NULL AND [SystemQty] IS NOT NULL AND [CountedAt] IS NOT NULL AND [CountedQty] >= 0)"));
+        });
+
         modelBuilder.Entity<StockLog>(log =>
         {
             log.Property(l => l.Type).HasConversion<string>().HasMaxLength(20);
@@ -320,6 +375,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             // 包含登記者：不同的人剛好用了相同的編號時互不影響（各自的重送判斷也只看自己的紀錄）
             log.HasIndex(l => new { l.RequestId, l.CreatedByUserId, l.IngredientId, l.WasteReason }).IsUnique()
                 .HasFilter("[RequestId] IS NOT NULL").HasDatabaseName(UxStockLogRequest);
+            // 盤點差異連到盤點單（PR 2-11）：只有盤點類型有，其他類型一定沒有
+            log.HasOne<InventoryCount>().WithMany().HasForeignKey(l => l.InventoryCountId).OnDelete(DeleteBehavior.Restrict);
+            log.HasIndex(l => l.InventoryCountId).HasFilter("[InventoryCountId] IS NOT NULL");
+            log.ToTable(t => t.HasCheckConstraint("CK_StockLogs_InventoryCount",
+                $"([Type] = '{nameof(StockLogType.Count)}' AND [InventoryCountId] IS NOT NULL) " +
+                $"OR ([Type] <> '{nameof(StockLogType.Count)}' AND [InventoryCountId] IS NULL)"));
             // 損耗列表與損耗報表依「損耗＋期間」查詢：只包含損耗的篩選索引很小，出餐寫入時也不必維護它
             // （(IngredientId, CreatedAt) 索引的 INCLUDE 沒有原因與備註，全部門市的查詢也用不到它）
             log.HasIndex(l => l.CreatedAt).HasFilter($"[Type] = '{nameof(StockLogType.Waste)}'")
