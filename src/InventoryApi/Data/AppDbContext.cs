@@ -20,6 +20,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public const string UxStockLogRequest = "UX_StockLogs_RequestId";
     public const string UxOpenInventoryCountPerStore = "UX_InventoryCounts_StoreId_Open";
     public const string UxPeriodClosing = "UX_PeriodClosings_StoreId_PeriodStart";
+
+    /// <summary>種子資料的示範帳號（密碼公開）：正式環境預設不能登入，見 AuthController.Login</summary>
+    public static readonly IReadOnlySet<string> DemoUsernames = new HashSet<string> { "boss", "manager1", "staff1", "manager2" };
     public const string FkInventoryCountLineIngredient = "FK_InventoryCountLines_Ingredients_IngredientId";
     public const string UxDefaultPolicyPerStore = "IX_StoreApprovalPolicies_StoreId_Default";
     public const string FkCampaignItemIngredient = "FK_StockLevelCampaignItems_Ingredients_IngredientId";

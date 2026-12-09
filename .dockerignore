@@ -1,0 +1,10 @@
+# 不送進 Docker 建置環境：建置產物、測試、文件、本機密碼
+**/bin/
+**/obj/
+tests/
+benchmarks/
+docs/
+.git/
+.vscode/
+.env
+*.md

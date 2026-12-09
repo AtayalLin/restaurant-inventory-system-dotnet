@@ -109,6 +109,70 @@ public class FrontendTests(ApiServerFixture server) : IAsyncLifetime
         await Expect(page.Locator(".pnl")).ToContainTextAsync("1,234");
     }
 
+    [Fact]
+    public async Task 老闆在畫面上新增與刪除核准規則()
+    {
+        var page = await LoginAsync("boss");
+        page.Dialog += async (_, dialog) => await dialog.AcceptAsync();   // 刪除前的確認視窗
+        await page.GotoAsync(server.BaseUrl + "/#/policies");
+        await WaitLoadedAsync(page);
+        var name = $"E2E規則{Guid.NewGuid():N}"[..12];
+        try
+        {
+            // 預設勾選全部門市（一次套用多家）：這裡只套用到第一家，刪除一條就清乾淨
+            var stores = page.Locator("#policy-form [name=store]");
+            for (var i = 1; i < await stores.CountAsync(); i++) await stores.Nth(i).UncheckAsync();
+            await page.FillAsync("#policy-form [name=name]", name);
+            await page.FillAsync("#policy-form [name=maxOrderAmount]", "1500");
+            await page.ClickAsync("#policy-form button.btn-primary");
+            await Expect(page.Locator("#toast")).ToContainTextAsync("已新增規則");
+            await WaitLoadedAsync(page);
+            await Expect(page.Locator("table")).ToContainTextAsync(name);
+
+            await page.Locator("tr", new() { HasText = name }).First.Locator("[data-del]").ClickAsync();
+            await Expect(page.Locator("#toast")).ToContainTextAsync("已刪除規則");
+            await WaitLoadedAsync(page);
+            await Expect(page.Locator("table")).Not.ToContainTextAsync(name);
+        }
+        finally
+        {
+            // 不論成敗都清掉這條規則：其他 E2E 測試假設門市沒有核准規則
+            await using var api = await server.LoginAsAsync("boss");
+            var list = await (await api.GetAsync("/api/approval-policies")).JsonAsync();
+            foreach (var p in list!.Value.EnumerateArray().Where(p => p.GetProperty("name").GetString() == name))
+                await api.DeleteAsync($"/api/approval-policies/{p.GetProperty("id").GetInt32()}",
+                    new() { Headers = new Dictionary<string, string> { ["If-Match"] = $"\"{p.GetProperty("rowVersion").GetString()}\"" } });
+        }
+    }
+
+    [Fact]
+    public async Task 店長在畫面上修改食材的安全庫存()
+    {
+        var page = await LoginAsync("manager1");
+        await page.GotoAsync(server.BaseUrl + "/#/stock");
+        await WaitLoadedAsync(page);
+        var row = page.Locator("tr", new() { HasText = "白飯" });
+        var original = (await row.Locator("td").Nth(2).InnerTextAsync()).Replace(",", "");
+        try
+        {
+            await row.Locator("[data-edit-ingredient]").ClickAsync();
+            await page.FillAsync("#ie-form [name=safetyStock]", "1234");
+            await page.ClickAsync("#ie-form button.btn-primary");
+            await Expect(page.Locator("#toast")).ToContainTextAsync("已儲存食材");
+            await WaitLoadedAsync(page);
+            await Expect(page.Locator("tr", new() { HasText = "白飯" }).Locator("td").Nth(2)).ToHaveTextAsync("1,234");
+        }
+        finally
+        {
+            await page.GotoAsync(server.BaseUrl + "/#/stock");
+            await WaitLoadedAsync(page);
+            await page.Locator("tr", new() { HasText = "白飯" }).Locator("[data-edit-ingredient]").ClickAsync();
+            await page.FillAsync("#ie-form [name=safetyStock]", original);
+            await page.ClickAsync("#ie-form button.btn-primary");
+            await Expect(page.Locator("#toast")).ToContainTextAsync("已儲存食材");
+        }
+    }
+
     // ---------- 測試輔助 ----------
 
     private async Task<IPage> LoginAsync(string username)

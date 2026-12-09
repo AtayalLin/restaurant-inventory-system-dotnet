@@ -7,11 +7,15 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
-![xUnit](https://img.shields.io/badge/tests-538%20passed%20(xUnit%20%2B%20Playwright)-success)
+![CI](https://github.com/AtayalLin/restaurant-inventory-system-dotnet/actions/workflows/ci.yml/badge.svg)
+![xUnit](https://img.shields.io/badge/tests-543%20passed%20(xUnit%20%2B%20Playwright)-success)
+![Docker](https://img.shields.io/badge/Docker-一鍵啟動-2496ED?logo=docker&logoColor=white)
 
 ## 畫面
 
-啟動 API 後打開 **http://localhost:5245/** 就是完整的前端（示範帳號 `boss`、`manager1`、`staff1`，密碼見 [本地測試流程](docs/本地測試流程.md)）。老闆、店長、店員的畫面不同；老闆切換**業態**（速食、飲料、正餐、吃到飽）後，主色與出餐方式立刻改變；**規模**（單店、中型、大型連鎖）決定儀表板與損益表的深度。詳見 **[前端介面說明](docs/前端介面說明.md)**。
+**一鍵啟動**（需要 Docker）：`Copy-Item .env.example .env`、填入密碼與金鑰後執行 `docker compose --profile app up -d --build`，打開 **http://localhost:8088/**（詳見 [部署與持續整合](docs/部署與持續整合.md)）。用 `dotnet run` 開發時則是 http://localhost:5245/ 。
+
+完整的前端（示範帳號 `boss`、`manager1`、`staff1`，密碼見 [本地測試流程](docs/本地測試流程.md)）。老闆、店長、店員的畫面不同；老闆切換**業態**（速食、飲料、正餐、吃到飽）後，主色與出餐方式立刻改變；**規模**（單店、中型、大型連鎖）決定儀表板與損益表的深度。詳見 **[前端介面說明](docs/前端介面說明.md)**。
 
 | 老闆：總部儀表板 | 店長：首頁待辦 | 店員：現場作業（手機） |
 |---|---|---|
@@ -280,7 +284,13 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 原生 HTML／CSS／JavaScript（不需要建置工具），由 API 伺服器直接提供。能不能顯示只看後端回傳的權限清單；業態設定檔決定主色與出餐方式（速食大按鈕、飲料出杯盤、正餐依份數、吃到飽備餐批次）；手機與平板改成底部分頁列。4 個 Playwright 測試用真的瀏覽器驗證三種身分的畫面、出餐扣庫存、切換業態、輸入費用後損益表更新（[前端介面說明](docs/前端介面說明.md)）。
 
-### 21. Code Review 核心檢查清單
+### 21. 上線準備：一個指令跑起來，每次推送自動驗證
+
+- **Docker**：兩階段建置的映像（非 root 執行）＋ compose 的 `app` profile，資料庫健康檢查通過才啟動 API，第一次啟動自動建立資料表
+- **GitHub Actions**：每次推送在雲端啟動 SQL Server，建置並跑全部測試（含 Playwright 瀏覽器測試），結果掛在 README 的徽章
+- **安全預設值**：示範帳號（密碼公開）預設停用，只有開發環境與展示用 compose 明確開啟；`/health` 健康檢查
+
+### 22. Code Review 核心檢查清單
 
 把 PR 2-1～2-4 的 review 一再發現的問題（例如「只改明細時版本號沒更新」發生了三次），整理成 [核心檢查清單](docs/核心檢查清單.md)：每一項都有「為什麼重要」的實際例子與「怎麼確認」，附名詞解釋，技術主管與初階工程師都看得懂。每個 PR 依清單逐項檢查並附上證據。
 
@@ -305,7 +315,10 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 2-11 | 盤點：全盤與部分盤點、盲盤、依差異調整庫存（盤點期間照常營業）、盤點與確認分開、差異門檻要老闆確認（[PR 說明](docs/2-11-盤點.md)） | ✅ 完成 |
 | 2-12 | 實際 vs 理論食材差異（理論／已登記損耗／無法解釋三欄）、差異提醒、期間結算（結算後數字固定）（[PR 說明](docs/2-12-食材差異與期間結算.md)） | ✅ 完成 |
 | 2-13 | 費用輸入與損益表：依美國餐飲業統一會計制度（USAR），單店到主要成本、中型到門市淨利、大型連鎖到四牆利潤＋公司層級扣總部費用（[PR 說明](docs/2-13-損益表.md)） | ✅ 完成 |
-| 前端 | 完整的網頁介面：三種身分、四種業態、三種規模的客製化畫面，與全部 API 串接（[前端介面說明](docs/前端介面說明.md)） | ✅ 完成 |
+| 前端 | 完整的網頁介面：三種身分、四種業態、三種規模的客製化畫面，與全部 API 串接，含核准規則、庫存活動、食材與商品管理（[前端介面說明](docs/前端介面說明.md)） | ✅ 完成 |
+| 上線準備 | Docker 一鍵啟動、GitHub Actions 自動測試、健康檢查、正式環境停用示範帳號（[部署與持續整合](docs/部署與持續整合.md)） | ✅ 完成 |
+
+**整體進度約 90%**：剩下雲端部署（需要付費帳號，這個專案定位為可在本機完整展示的 demo）、即時通知（SignalR）與帳號管理畫面。
 
 **設計原則**：同一套系統要讓大型連鎖與中小型餐廳都能使用、可依需求調整，每條業務規則都先參考業界做法（見設計文件「設計原則」一節）。
 
@@ -329,10 +342,10 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ## 測試
 
-538 個測試（另有畫面示範與畫面截圖 2 個，預設略過）：
+543 個測試（另有畫面示範與畫面截圖 2 個，預設略過）；每次推送由 GitHub Actions 自動執行：
 
-- **525 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間與報表期間換算的 81 個單元測試不需要資料庫
-- **13 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程；其中 4 個用無頭瀏覽器操作前端
+- **528 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間與報表期間換算的 81 個單元測試不需要資料庫
+- **15 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程；其中 6 個用無頭瀏覽器操作前端
 
 **出餐扣庫存**（5 個，直接呼叫 Service）：
 
@@ -433,7 +446,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ```bash
 docker compose up -d   # 整合測試與 E2E 都需要 SQL Server
-dotnet test            # 一次執行全部 538 個測試
+dotnet test            # 一次執行全部 543 個測試
 ```
 
 ## 本機執行
@@ -493,7 +506,10 @@ src/InventoryApi/
 │                 UtcDateTimeConverter（讀出的時間一律標成 UTC）、StoreLock（門市層級的應用程式鎖）
 ├─ Migrations/    EF Core 資料庫遷移
 └─ wwwroot/       前端（原生 HTML／CSS／JS）：index.html、css/app.css（設計系統與業態主題）、
-                  js/core.js（API、權限、業態與規模設定檔）、js/app.js（外框與路由）、js/pages.js（12 個頁面）
+                  js/core.js（API、權限、業態與規模設定檔）、js/app.js（外框與路由）、js/pages.js（12 個頁面）、
+                  js/manage.js（核准規則、庫存活動、食材與商品管理）
+Dockerfile、docker-compose.yml   一鍵啟動（資料庫＋API＋前端）
+.github/workflows/ci.yml          GitHub Actions：每次推送自動建置並執行全部測試
 tests/InventoryApi.Tests/
 ├─ DatabaseFixture.cs          測試資料庫的建立與清除（所有測試共用、依序執行）
 ├─ ApiFactory.cs               在記憶體中啟動整個 API，並提供以示範帳號登入的 HttpClient
@@ -520,12 +536,13 @@ tests/InventoryApi.Tests/
 ├─ InventoryCountTests.cs      盤點：快照、盲盤、內控（分開確認、門檻、取消與手動調整）、寫入順序
 ├─ FoodVarianceTests.cs        實際 vs 理論食材差異、期間結算
 ├─ ProfitAndLossTests.cs       費用輸入、依規模的 USAR 損益表、公司損益
+├─ DeploymentTests.cs          健康檢查、正式環境停用示範帳號、前端頁面不需登入
 ├─ TaipeiCalendarTests.cs      台灣時間換算的單元測試
 └─ TestStores.cs、WeekBoundary.cs 建立獨立測試門市；避開週界的輔助工具
 tests/InventoryApi.E2E/
 ├─ ApiServerFixture.cs         把 API 當成獨立程式啟動（真實埠號、InventoryDb_E2E 資料庫）
 ├─ BusinessFlowTests.cs        Playwright 端對端測試：9 個業務情境
-├─ FrontendTests.cs            前端：無頭瀏覽器驗證三種身分、出餐、切換業態、損益表（4 個）
+├─ FrontendTests.cs            前端：無頭瀏覽器驗證三種身分、出餐、切換業態、損益表、核准規則、食材修改（6 個）
 ├─ ScreenshotTests.cs          產生 docs/images 的畫面截圖（設定 E2E_SCREENSHOTS=1 才執行）
 ├─ DemoWalkthroughTests.cs     畫面示範：看得見的瀏覽器、滑鼠游標一步步操作（設定 E2E_DEMO=1 才執行）
 └─ Demo/console.html           畫面示範用的操作台頁面（只呼叫 API）

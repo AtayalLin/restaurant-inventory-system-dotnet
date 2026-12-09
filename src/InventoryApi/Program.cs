@@ -78,10 +78,21 @@ builder.Services.AddAuthorization(options =>
     options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
 });
 
+// 健康檢查（階段 4）：容器平台與負載平衡器用 /health 判斷服務是否正常；會實際連到資料庫
+builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("database");
+
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
+
+// 啟動時套用資料庫遷移（階段 4）：只在設定開啟時執行（docker compose 一鍵啟動用）。
+// 正式環境建議在部署流程中先執行遷移，不要讓多個執行個體同時遷移
+if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+{
+    using var scope = app.Services.CreateScope();
+    await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+}
 
 if (app.Environment.IsDevelopment())
 {
@@ -99,6 +110,7 @@ app.UseAuthentication();    // 解析 Token → 建立 User（必須在 UseAutho
 app.UseAuthorization();     // 依 [Authorize] 與 FallbackPolicy 判斷是否放行
 
 app.MapControllers();
+app.MapHealthChecks("/health").AllowAnonymous();
 
 app.Run();
 

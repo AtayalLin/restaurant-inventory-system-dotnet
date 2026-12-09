@@ -7,6 +7,7 @@ import {
   fmtMoney, fmtQty, fmtPct, fmtDate, fmtTime, barList, lineChart,
   business, scale, PO_STATUS, COUNT_STATUS, pill, WASTE_REASONS, recentPeriods, storeSelect, BUSINESS, SCALE,
 } from './core.js';
+import { ingredientEditor, productEditor } from './manage.js';
 
 const today = () => taipeiDate();
 const kpi = (label, value, sub = '', kind = '') =>
@@ -191,13 +192,15 @@ async function stock(el, ctx) {
   el.innerHTML = `
     ${isOwner() ? `<div class="row">${storeSelect('stock-store', firstStoreForView(el))}</div>` : ''}
     <div class="card"><h3>食材與庫存 <input id="stock-search" placeholder="搜尋食材" style="max-width:220px"></h3>
-      ${tableOrEmpty(`<th>食材</th><th class="num">庫存</th><th class="num">安全庫存</th>${showCost ? '<th class="num">單價</th><th class="num">建議叫貨</th>' : ''}<th>狀態</th>`,
+      ${tableOrEmpty(`<th>食材</th><th class="num">庫存</th><th class="num">安全庫存</th>${showCost ? '<th class="num">單價</th><th class="num">建議叫貨</th>' : ''}<th>狀態</th>${can('ingredients.manage') ? '<th>操作</th>' : ''}`,
         rows.map(i => `<tr data-name="${esc(i.name)}"><td>${esc(i.name)}</td>
           <td class="num ${i.belowSafetyStock ? 'low' : ''}">${i.stockHiddenForCount ? '🔒 盤點中' : `${fmtQty(i.stock)} ${esc(i.unit)}`}</td>
           <td class="num">${fmtQty(i.stockLevel.safetyStock)}</td>
           ${showCost ? `<td class="num">${i.unitCost == null ? '—' : i.unitCost}</td><td class="num">${i.suggestedOrderQty == null ? '—' : fmtQty(i.suggestedOrderQty)}</td>` : ''}
-          <td>${i.belowSafetyStock ? pill(['該補貨', 'danger']) : pill(['正常', 'ok'])}${i.stockLevel.campaignName ? ' ' + pill([i.stockLevel.campaignName, 'accent']) : ''}</td></tr>`).join(''))}
+          <td>${i.belowSafetyStock ? pill(['該補貨', 'danger']) : pill(['正常', 'ok'])}${i.stockLevel.campaignName ? ' ' + pill([i.stockLevel.campaignName, 'accent']) : ''}</td>
+          ${can('ingredients.manage') ? `<td><button class="btn btn-sm" data-edit-ingredient="${i.id}">編輯</button></td>` : ''}</tr>`).join(''))}
     </div>
+    <div class="card" id="ingredient-editor" hidden></div>
     ${can('ingredients.manage') ? `<div class="card"><h3>新增食材</h3><form id="new-ingredient" class="row">
       <label>名稱<input name="name" required maxlength="100"></label><label>單位<input name="unit" value="g" required maxlength="10"></label>
       <label>期初庫存<input name="stock" type="number" min="0" step="0.01" value="0"></label>
@@ -208,6 +211,12 @@ async function stock(el, ctx) {
     el.querySelectorAll('tr[data-name]').forEach(tr => { tr.hidden = q && !tr.dataset.name.includes(q); });
   });
   el.querySelector('#stock-store')?.addEventListener('change', e => { el.dataset.store = e.target.value; stock(el, ctx); });
+  el.querySelectorAll('[data-edit-ingredient]').forEach(b => b.addEventListener('click', () => {
+    const box = el.querySelector('#ingredient-editor');
+    box.hidden = false;
+    ingredientEditor(box, rows.find(i => i.id === Number(b.dataset.editIngredient)), changed => { box.hidden = true; if (changed) stock(el, ctx); });
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
   el.querySelector('#new-ingredient')?.addEventListener('submit', async e => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -428,19 +437,27 @@ async function products(el, ctx) {
   const [list, ingredients] = await Promise.all([api('GET', '/api/products'), api('GET', '/api/ingredients')]);
   const data = list.ok ? list.data.filter(p => state.me.storeId ? true : p.storeId === firstStore()) : [];
   const mine = ingredients.ok ? ingredients.data.filter(i => state.me.storeId ? true : i.storeId === firstStore()) : [];
-  el.innerHTML = `<div class="card"><h3>商品</h3>${tableOrEmpty(`<th>商品</th><th class="num">售價</th>${can('costs.view') ? '<th class="num">食材成本</th><th class="num">成本率</th>' : ''}<th>配方</th><th>來源</th><th>狀態</th>`,
+  el.innerHTML = `<div class="card"><h3>商品</h3>${tableOrEmpty(`<th>商品</th><th class="num">售價</th>${can('costs.view') ? '<th class="num">食材成本</th><th class="num">成本率</th>' : ''}<th>配方</th><th>來源</th><th>狀態</th>${can('products.manage') ? '<th>操作</th>' : ''}`,
       data.map(p => {
         const cost = p.recipe.reduce((sum, r) => sum + r.quantity * (mine.find(i => i.id === r.ingredientId)?.unitCost ?? 0), 0);
         const pct = p.price ? cost / p.price * 100 : null;
         return `<tr><td>${esc(p.name)}</td><td class="num">${fmtMoney(p.price)}</td>
           ${can('costs.view') ? `<td class="num">${fmtMoney(cost)}</td><td class="num ${pct > state.settings.targetFoodCostPercent ? 'low' : ''}">${fmtPct(pct)}</td>` : ''}
           <td>${esc(p.recipe.map(r => `${r.ingredientName} ${fmtQty(r.quantity)}${r.unit}`).join('、'))}</td>
-          <td>${p.source === 'Headquarters' ? pill(['總部', 'accent']) : '店限定'}</td><td>${p.isActive ? pill(['上架', 'ok']) : pill(['下架', ''])}</td></tr>`;
+          <td>${p.source === 'Headquarters' ? pill(['總部', 'accent']) : '店限定'}</td><td>${p.isActive ? pill(['上架', 'ok']) : pill(['下架', ''])}</td>
+          ${can('products.manage') ? `<td><button class="btn btn-sm" data-edit-product="${p.id}">編輯</button></td>` : ''}</tr>`;
       }).join(''))}</div>
+    <div class="card" id="product-editor" hidden></div>
     ${can('products.manage') ? `<div class="card"><h3>新增商品</h3><form id="new-product" class="stack">
       <div class="row"><label>名稱<input name="name" required maxlength="100"></label><label>售價<input name="price" type="number" min="0" step="1" required></label></div>
       <div id="recipe-lines" class="stack"></div>
       <div class="row"><button type="button" class="btn btn-sm" id="add-recipe">＋ 加一項食材</button><button class="btn btn-primary">新增</button></div></form></div>` : ''}`;
+  el.querySelectorAll('[data-edit-product]').forEach(b => b.addEventListener('click', () => {
+    const box = el.querySelector('#product-editor');
+    box.hidden = false;
+    productEditor(box, data.find(p => p.id === Number(b.dataset.editProduct)), changed => { box.hidden = true; if (changed) products(el, ctx); });
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
   if (!el.querySelector('#new-product')) return;
   const options = mine.map(i => `<option value="${i.id}">${esc(i.name)}（${esc(i.unit)}）</option>`).join('');
   const add = () => el.querySelector('#recipe-lines').insertAdjacentHTML('beforeend',
