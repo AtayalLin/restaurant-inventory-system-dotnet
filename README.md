@@ -7,7 +7,23 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
-![xUnit](https://img.shields.io/badge/tests-524%20passed%20(xUnit%20%2B%20Playwright)-success)
+![xUnit](https://img.shields.io/badge/tests-538%20passed%20(xUnit%20%2B%20Playwright)-success)
+
+## 畫面
+
+啟動 API 後打開 **http://localhost:5245/** 就是完整的前端（示範帳號 `boss`、`manager1`、`staff1`，密碼見 [本地測試流程](docs/本地測試流程.md)）。老闆、店長、店員的畫面不同；老闆切換**業態**（速食、飲料、正餐、吃到飽）後，主色與出餐方式立刻改變；**規模**（單店、中型、大型連鎖）決定儀表板與損益表的深度。詳見 **[前端介面說明](docs/前端介面說明.md)**。
+
+| 老闆：總部儀表板 | 店長：首頁待辦 | 店員：現場作業（手機） |
+|---|---|---|
+| ![老闆](docs/images/01-老闆-總部儀表板.png) | ![店長](docs/images/04-店長-首頁待辦.png) | ![店員](docs/images/12-手機-店員首頁.png) |
+
+| 速食：快速出餐 | 飲料：出杯盤 | 吃到飽：備餐補台 |
+|---|---|---|
+| ![速食](docs/images/08-速食-快速出餐.png) | ![飲料](docs/images/09-飲料-出杯盤.png) | ![吃到飽](docs/images/10-吃到飽-備餐補台.png) |
+
+| 老闆：USAR 損益表 | 店長：實際 vs 理論食材差異 |
+|---|---|
+| ![損益表](docs/images/02-老闆-損益表.png) | ![食材差異](docs/images/05-店長-食材差異.png) |
 
 > **技術說明**：每一段程式碼解決什麼問題、問題怎麼被發現與證明、憑什麼說功能完整，請見 **[docs/技術說明.md](docs/技術說明.md)**（技術主管、資深與初階工程師各有建議的閱讀路線）。
 
@@ -255,11 +271,20 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 - **內控依規模**：大型連鎖預設「盤點與確認分開」＋差異超過 2% 要老闆確認；每一條都檢查過「店長能不能繞過」（退回、改數量、取消、手動改庫存）
 - 差異依盤點日寫成「盤點差異」異動，食材消耗報表各欄相加＝庫存變化
 
-### 19. Code Review 核心檢查清單
+### 19. 食材差異與損益表：錢漏在哪裡、到底賺多少
+
+- **實際 vs 理論**（[PR 2-12](docs/2-12-食材差異與期間結算.md)）：實際食材成本拆成理論（出餐依配方）、已登記損耗、無法解釋的差異；期初＋進貨＋調整−期末對得起來；差異超過門檻提醒；**期間結算**後數字固定（業界的關帳）
+- **USAR 損益表**（[PR 2-13](docs/2-13-損益表.md)）：營業額 → 食材 → 人事（主要成本）→ 可控費用 → 佔用成本 → 營業利益／四牆利潤；做到哪一層依規模，公司層級才扣總部費用；和業態的目標值比較
+
+### 20. 前端：依身分、業態、規模客製化
+
+原生 HTML／CSS／JavaScript（不需要建置工具），由 API 伺服器直接提供。能不能顯示只看後端回傳的權限清單；業態設定檔決定主色與出餐方式（速食大按鈕、飲料出杯盤、正餐依份數、吃到飽備餐批次）；手機與平板改成底部分頁列。4 個 Playwright 測試用真的瀏覽器驗證三種身分的畫面、出餐扣庫存、切換業態、輸入費用後損益表更新（[前端介面說明](docs/前端介面說明.md)）。
+
+### 21. Code Review 核心檢查清單
 
 把 PR 2-1～2-4 的 review 一再發現的問題（例如「只改明細時版本號沒更新」發生了三次），整理成 [核心檢查清單](docs/核心檢查清單.md)：每一項都有「為什麼重要」的實際例子與「怎麼確認」，附名詞解釋，技術主管與初階工程師都看得懂。每個 PR 依清單逐項檢查並附上證據。
 
-## 開發中：階段 2 叫貨、進貨與報表
+## 階段 2：叫貨、進貨、盤點與財務報表（開發完成）
 
 補上「叫貨 → 核准 → 收貨入庫 → 報表」的完整流程：老闆（總部）替各分店設定核准規則，店長在規則內自行核准；支援分次到貨、短收結案、超收容差；權限與流程都對照過 Toast、Oracle、Restaurant365 等系統的做法。
 
@@ -278,7 +303,9 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 2-9 | 餐廳規模與業態設定：依單店、中型、大型連鎖與業態帶入建議值、成本目標值、報表期間（[PR 說明](docs/2-9-餐廳規模與業態設定.md)） | ✅ 完成 |
 | 2-10 | 損耗登記：固定原因、當時單價、重送只扣一次（請求編號）；損耗報表（[PR 說明](docs/2-10-損耗登記.md)） | ✅ 完成 |
 | 2-11 | 盤點：全盤與部分盤點、盲盤、依差異調整庫存（盤點期間照常營業）、盤點與確認分開、差異門檻要老闆確認（[PR 說明](docs/2-11-盤點.md)） | ✅ 完成 |
-| 2-12～2-13 | 財務報表：實際 vs 理論食材成本、損益表（依美國餐飲業統一會計制度 USAR），依單店、中型、大型連鎖帶入不同的預設值（[規劃](docs/階段2設計文件.md#39-盤點損耗與財務報表2026-12-05-規劃pr-2-92-13)） | 規劃中 |
+| 2-12 | 實際 vs 理論食材差異（理論／已登記損耗／無法解釋三欄）、差異提醒、期間結算（結算後數字固定）（[PR 說明](docs/2-12-食材差異與期間結算.md)） | ✅ 完成 |
+| 2-13 | 費用輸入與損益表：依美國餐飲業統一會計制度（USAR），單店到主要成本、中型到門市淨利、大型連鎖到四牆利潤＋公司層級扣總部費用（[PR 說明](docs/2-13-損益表.md)） | ✅ 完成 |
+| 前端 | 完整的網頁介面：三種身分、四種業態、三種規模的客製化畫面，與全部 API 串接（[前端介面說明](docs/前端介面說明.md)） | ✅ 完成 |
 
 **設計原則**：同一套系統要讓大型連鎖與中小型餐廳都能使用、可依需求調整，每條業務規則都先參考業界做法（見設計文件「設計原則」一節）。
 
@@ -302,10 +329,10 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ## 測試
 
-524 個測試（另有 1 個畫面示範，預設略過）：
+538 個測試（另有畫面示範與畫面截圖 2 個，預設略過）：
 
-- **515 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間與報表期間換算的 81 個單元測試不需要資料庫
-- **9 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程
+- **525 個 xUnit 測試**：整合測試連線到真正的 SQL Server（獨立的 `InventoryDb_Test` 資料庫，執行前重建、結束後刪除）；狀態轉換、核准判斷、建議叫貨量、台灣時間與報表期間換算的 81 個單元測試不需要資料庫
+- **13 個 Playwright 端對端測試**：把 API 當成獨立程式啟動（真實埠號、獨立的 `InventoryDb_E2E` 資料庫、設定用環境變數傳入），依實際使用情境走完業務流程；其中 4 個用無頭瀏覽器操作前端
 
 **出餐扣庫存**（5 個，直接呼叫 Service）：
 
@@ -406,7 +433,7 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ```bash
 docker compose up -d   # 整合測試與 E2E 都需要 SQL Server
-dotnet test            # 一次執行全部 524 個測試
+dotnet test            # 一次執行全部 538 個測試
 ```
 
 ## 本機執行
@@ -438,6 +465,8 @@ dotnet ef database update --project src/InventoryApi
 dotnet run --project src/InventoryApi
 ```
 
+啟動後用瀏覽器打開 **http://localhost:5245/** 就是前端畫面。
+
 `src/InventoryApi/InventoryApi.http` 收錄了所有 API 的測試請求，搭配 VS Code 的 REST Client 擴充即可直接送出：先執行「登入」請求，Token 會自動帶入後面的請求。
 
 ## 專案結構
@@ -462,7 +491,9 @@ src/InventoryApi/
 ├─ Dtos/          請求與回應 DTO、欄位驗證（含小數位數驗證 DecimalPlacesAttribute）
 ├─ Data/          AppDbContext（關聯、約束名稱、種子資料）、DbErrors（辨識約束違反）、
 │                 UtcDateTimeConverter（讀出的時間一律標成 UTC）、StoreLock（門市層級的應用程式鎖）
-└─ Migrations/    EF Core 資料庫遷移
+├─ Migrations/    EF Core 資料庫遷移
+└─ wwwroot/       前端（原生 HTML／CSS／JS）：index.html、css/app.css（設計系統與業態主題）、
+                  js/core.js（API、權限、業態與規模設定檔）、js/app.js（外框與路由）、js/pages.js（12 個頁面）
 tests/InventoryApi.Tests/
 ├─ DatabaseFixture.cs          測試資料庫的建立與清除（所有測試共用、依序執行）
 ├─ ApiFactory.cs               在記憶體中啟動整個 API，並提供以示範帳號登入的 HttpClient
@@ -487,11 +518,15 @@ tests/InventoryApi.Tests/
 ├─ ReportingCalendarTests.cs   報表期間與建議值的單元測試
 ├─ WasteTests.cs               損耗登記、損耗報表、重送只扣一次
 ├─ InventoryCountTests.cs      盤點：快照、盲盤、內控（分開確認、門檻、取消與手動調整）、寫入順序
+├─ FoodVarianceTests.cs        實際 vs 理論食材差異、期間結算
+├─ ProfitAndLossTests.cs       費用輸入、依規模的 USAR 損益表、公司損益
 ├─ TaipeiCalendarTests.cs      台灣時間換算的單元測試
 └─ TestStores.cs、WeekBoundary.cs 建立獨立測試門市；避開週界的輔助工具
 tests/InventoryApi.E2E/
 ├─ ApiServerFixture.cs         把 API 當成獨立程式啟動（真實埠號、InventoryDb_E2E 資料庫）
 ├─ BusinessFlowTests.cs        Playwright 端對端測試：9 個業務情境
+├─ FrontendTests.cs            前端：無頭瀏覽器驗證三種身分、出餐、切換業態、損益表（4 個）
+├─ ScreenshotTests.cs          產生 docs/images 的畫面截圖（設定 E2E_SCREENSHOTS=1 才執行）
 ├─ DemoWalkthroughTests.cs     畫面示範：看得見的瀏覽器、滑鼠游標一步步操作（設定 E2E_DEMO=1 才執行）
 └─ Demo/console.html           畫面示範用的操作台頁面（只呼叫 API）
 benchmarks/report-indexes/      報表索引的效能量測腳本（灌入一年的資料、量測查詢與寫入，手動執行）
