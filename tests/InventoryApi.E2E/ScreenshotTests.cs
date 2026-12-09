@@ -65,6 +65,8 @@ public class ScreenshotTests(ApiServerFixture server)
             await Shot("boss", "", "01-老闆-總部儀表板.png");
             await Shot("boss", "pnl", "02-老闆-損益表.png");
             await Shot("boss", "settings", "03-老闆-餐廳設定.png");
+            await Shot("boss", "policies", "13-老闆-核准規則.png");
+            await Shot("manager1", "campaigns", "14-店長-庫存活動.png");
             await Shot("manager1", "", "04-店長-首頁待辦.png");
             await Shot("manager1", "variance", "05-店長-食材差異.png");
             await Shot("staff1", "", "06-店員-現場作業.png");

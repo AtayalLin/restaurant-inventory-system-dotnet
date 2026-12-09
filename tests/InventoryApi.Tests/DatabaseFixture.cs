@@ -46,10 +46,10 @@ public class DatabaseFixture : IDisposable
 
     private static string BuildConnectionString()
     {
-        // 讀取 API 專案的 User Secrets，密碼不寫在測試程式碼裡
-        var config = new ConfigurationBuilder().AddUserSecrets<AppDbContext>().Build();
+        // 讀取 API 專案的 User Secrets，密碼不寫在測試程式碼裡；CI（GitHub Actions）沒有 User Secrets，改用環境變數 ConnectionStrings__Default
+        var config = new ConfigurationBuilder().AddUserSecrets<AppDbContext>().AddEnvironmentVariables().Build();
         var devConnection = config.GetConnectionString("Default")
-            ?? throw new InvalidOperationException("找不到 ConnectionStrings:Default，請先設定 User Secrets");
+            ?? throw new InvalidOperationException("找不到 ConnectionStrings:Default，請先設定 User Secrets（或環境變數 ConnectionStrings__Default）");
 
         // 把資料庫名稱換成測試專用的
         var connection = devConnection.Replace("Database=InventoryDb;", "Database=InventoryDb_Test;");
