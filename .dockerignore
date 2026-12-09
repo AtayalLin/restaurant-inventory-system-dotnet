@@ -1,10 +1,13 @@
-# 不送進 Docker 建置環境：建置產物、測試、文件、本機密碼
+# 不送進 Docker 建置環境：建置產物、套件、測試、文件、本機密碼
 **/bin/
 **/obj/
+**/node_modules/
+src/InventoryApi/wwwroot/
 tests/
 benchmarks/
 docs/
 .git/
 .vscode/
+.devcontainer/
 .env
 *.md

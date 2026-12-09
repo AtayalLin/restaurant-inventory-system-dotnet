@@ -1,0 +1,26 @@
+{
+  // GitHub Codespaces 一鍵試用：README 的「Open in GitHub Codespaces」按鈕會用這份設定建立環境
+  // 建立後自動：安裝前端套件並建置 → 建置 API → 啟動 API（第一次自動建立資料庫）→ 在瀏覽器打開 5245 埠
+  "name": "餐飲進銷存（.NET 10＋Vue 3＋SQL Server）",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspace",
+  "features": {
+    "ghcr.io/devcontainers/features/dotnet:2": { "version": "10.0" },
+    "ghcr.io/devcontainers/features/node:1": { "version": "24" }
+  },
+  "forwardPorts": [5245],
+  "portsAttributes": {
+    "5245": { "label": "餐飲進銷存", "onAutoForward": "openBrowser" }
+  },
+  "postCreateCommand": "cd frontend && npm ci && npm run build && cd .. && dotnet build src/InventoryApi -p:BuildFrontend=false",
+  "postAttachCommand": "nohup dotnet run --project src/InventoryApi --no-build --urls http://0.0.0.0:5245 > /tmp/inventory-api.log 2>&1 &",
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-dotnettools.csdevkit", "Vue.volar"]
+    },
+    "codespaces": {
+      "openFiles": ["README.md"]
+    }
+  }
+}

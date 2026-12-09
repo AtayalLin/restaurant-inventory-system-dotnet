@@ -1,0 +1,28 @@
+# GitHub Codespaces／Dev Container 用：開發容器（.NET 10＋Node 24）＋ SQL Server
+# 這裡的密碼與金鑰只用在這個用完即丟的試用環境（資料庫埠不對外開放），不是任何正式環境的設定
+services:
+  app:
+    image: mcr.microsoft.com/devcontainers/base:ubuntu
+    command: sleep infinity
+    volumes:
+      - ..:/workspace:cached
+    environment:
+      ConnectionStrings__Default: "Server=db,1433;Database=InventoryDb;User Id=sa;Password=Codespaces_Demo_Pa55!;TrustServerCertificate=True"
+      Jwt__Key: "codespaces-demo-only-signing-key-0123456789-abcdef"
+      Database__MigrateOnStartup: "true"      # 第一次啟動自動建立資料表與示範資料
+      ASPNETCORE_ENVIRONMENT: "Development"   # 開發環境：開啟示範帳號 boss／manager1／staff1
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "Codespaces_Demo_Pa55!"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -C -Q \"SELECT 1\" -b"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
