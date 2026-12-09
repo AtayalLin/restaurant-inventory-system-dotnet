@@ -27,9 +27,9 @@ builder.Services.AddScoped<StockLevelService>();      // 庫存標準量（PR 2-
 builder.Services.AddScoped<GoodsReceiptService>();    // 收貨入庫（PR 2-4）
 builder.Services.AddScoped<ReportService>();          // 營運報表（PR 2-5）
 builder.Services.AddScoped<WasteService>();           // 損耗登記（PR 2-10）
-builder.Services.AddScoped<InventoryCountService>();
-builder.Services.AddScoped<FoodVarianceService>();
-builder.Services.AddScoped<ProfitAndLossService>();  // 盤點（PR 2-11）
+builder.Services.AddScoped<InventoryCountService>();  // 盤點（PR 2-11）
+builder.Services.AddScoped<FoodVarianceService>();    // 食材差異與期間結算（PR 2-12）
+builder.Services.AddScoped<ProfitAndLossService>();   // 費用與損益表（PR 2-13）
 
 // ---------- 認證：JWT ----------
 
@@ -87,6 +87,10 @@ if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi().AllowAnonymous();   // API 文件只在開發環境開放，且不需登入
 }
+
+// 前端（wwwroot，階段 2 收尾）：靜態檔案在授權之前處理，不需要登入就能載入登入頁；資料仍然要經過 API 的權限檢查
+app.UseDefaultFiles();
+app.UseStaticFiles();
 
 app.UseStatusCodePages();   // 將沒有內容的 4xx 回應（例如 401、403）補上 ProblemDetails
 app.UseHttpsRedirection();

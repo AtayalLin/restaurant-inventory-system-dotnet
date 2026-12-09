@@ -574,3 +574,44 @@ Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "reason": "示範：已完成的盤點不能取消" }
+
+### ==================== 食材差異與期間結算（PR 2-12） ====================
+
+### 67. 實際 vs 理論食材差異：理論（出餐）、已登記損耗、無法解釋（盤點短少）三欄；老闆要指定 storeId
+GET {{host}}/api/reports/food-variance?from=2026-12-01&to=2026-12-31&storeId=1
+Authorization: Bearer {{bossToken}}
+
+### 68. 結算上個月（期間要已結束、沒有進行中的盤點；大型連鎖要有期末全盤）；結算後報表數字固定
+POST {{host}}/api/period-closings
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "periodStart": "2026-11-01" }
+
+### 69. 已結算的期間
+GET {{host}}/api/period-closings
+Authorization: Bearer {{token}}
+
+### ==================== 費用與損益表（PR 2-13） ====================
+
+### 70. 店長輸入本月的人事與費用（金額 0＝清除；已結算的期間不能改）
+PUT {{host}}/api/expenses
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "periodStart": "2026-12-01", "items": [ { "category": "Salaries", "amount": 180000 }, { "category": "Benefits", "amount": 36000 }, { "category": "Rent", "amount": 60000 }, { "category": "Utilities", "amount": 15000 } ] }
+
+### 71. 老闆輸入總部費用（不指定門市）
+PUT {{host}}/api/expenses
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "periodStart": "2026-12-01", "items": [ { "category": "HeadquartersOverhead", "amount": 50000 } ] }
+
+### 72. 門市損益（USAR；單店到主要成本、中型到門市淨利、大型連鎖到四牆利潤）
+GET {{host}}/api/reports/profit-and-loss?periodStart=2026-12-01
+Authorization: Bearer {{token}}
+
+### 73. 公司損益：各店合計再扣總部費用（老闆不指定門市）
+GET {{host}}/api/reports/profit-and-loss?periodStart=2026-12-01
+Authorization: Bearer {{bossToken}}
