@@ -8,6 +8,7 @@ import { NAV, visibleNav } from '@/router'
 import { ROLE_TEXT } from '@/lib/business'
 import { pageState, toastState, withLoading } from '@/lib/ui'
 import { readToken } from '@/api/client'
+import { taipeiDate } from '@/lib/format'
 
 const session = useSession()
 const route = useRoute()
@@ -20,6 +21,7 @@ const submitting = ref(false)
 const passwordInput = ref<HTMLInputElement>()
 
 const nav = computed(() => visibleNav(session))
+const today = taipeiDate().replaceAll('-', ' / ')
 const title = computed(() => NAV.find(n => n.key === route.name)?.text(session) ?? '')
 
 watchEffect(() => {
@@ -55,6 +57,20 @@ onMounted(async () => {
 <template>
   <!-- 登入畫面 -->
   <section v-if="ready && !session.me" class="login-view">
+    <aside class="login-hero" aria-hidden="true">
+      <span class="eyebrow">Restaurant Inventory · Ledger</span>
+      <div>
+        <h2>每一克食材，<br>都記在<em>帳上</em>。</h2>
+        <p class="lede">從叫貨、收貨、出餐扣庫存、損耗、盤點，到食材差異與損益表。單店、多店到連鎖，速食、飲料、正餐、吃到飽，同一套系統依業態調整畫面。</p>
+      </div>
+      <ul class="ledger-list">
+        <li><b>01</b><span>出餐依配方自動扣庫存，低於安全量立即提醒</span></li>
+        <li><b>02</b><span>叫貨核准、分批收貨、盤點結算，每筆異動都有紀錄</span></li>
+        <li><b>03</b><span>理論用量對照實際用量，找出看不見的食材損失</span></li>
+        <li><b>04</b><span>依規模呈現毛利、營業利益到四牆 EBITDA</span></li>
+      </ul>
+    </aside>
+    <div class="login-panel">
     <div class="login-card">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">庫</span>
@@ -77,6 +93,7 @@ onMounted(async () => {
           <button type="button" class="chip" data-user="staff1" @click="pick('staff1')">店員 staff1</button>
         </div>
       </div>
+    </div>
     </div>
   </section>
 
@@ -106,6 +123,7 @@ onMounted(async () => {
           <h2 id="page-title">{{ title }}</h2>
           <p id="page-subtitle" class="muted">{{ pageState.subtitle }}</p>
         </div>
+        <div class="topbar-date" aria-hidden="true">{{ today }}<br>{{ ROLE_TEXT[session.me.role] }}・{{ session.me.username }}</div>
       </header>
       <div id="page" class="page">
         <RouterView :key="route.fullPath" />

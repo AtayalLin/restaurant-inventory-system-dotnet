@@ -52,7 +52,7 @@ public class ScreenshotTests(ApiServerFixture server)
             if (hash != "") await page.GotoAsync(server.BaseUrl + "/#/" + hash);
             await Expect(page.Locator("body[data-loading]")).ToHaveCountAsync(0);
             await page.WaitForTimeoutAsync(700);   // 等長條圖的動畫
-            await page.ScreenshotAsync(new() { Path = Path.Combine(output, file), FullPage = false });
+            await page.ScreenshotAsync(new() { Path = Path.Combine(output, file), FullPage = false, Animations = ScreenshotAnimations.Disabled });
             await context.CloseAsync();
         }
 
@@ -60,7 +60,7 @@ public class ScreenshotTests(ApiServerFixture server)
         {
             var login = await browser.NewPageAsync(new() { ViewportSize = new() { Width = 1440, Height = 900 } });
             await login.GotoAsync(server.BaseUrl + "/");
-            await login.ScreenshotAsync(new() { Path = Path.Combine(output, "00-登入.png") });
+            await login.ScreenshotAsync(new() { Path = Path.Combine(output, "00-登入.png"), Animations = ScreenshotAnimations.Disabled });
 
             await Shot("boss", "", "01-老闆-總部儀表板.png");
             await Shot("boss", "pnl", "02-老闆-損益表.png");

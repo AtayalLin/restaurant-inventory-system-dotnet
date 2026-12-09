@@ -105,6 +105,8 @@ public sealed class ApiServerFixture : IAsyncLifetime
         startInfo.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
         startInfo.Environment["ConnectionStrings__Default"] = _connectionString;   // 環境變數優先於 User Secrets
         startInfo.Environment["Jwt__Key"] = TestJwtKey;
+        // 前端建置在 src/InventoryApi/wwwroot（不複製到測試的輸出資料夾），直接指定網站根目錄
+        startInfo.Environment["ASPNETCORE_WEBROOT"] = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../src/InventoryApi/wwwroot"));
 
         var process = Process.Start(startInfo) ?? throw new InvalidOperationException("無法啟動 API");
         process.OutputDataReceived += (_, e) => { lock (_apiOutput) _apiOutput.AppendLine(e.Data); };
