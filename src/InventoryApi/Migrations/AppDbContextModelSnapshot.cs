@@ -505,6 +505,53 @@ namespace InventoryApi.Migrations
                         });
                 });
 
+            modelBuilder.Entity("InventoryApi.Models.PeriodExpense", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateOnly>("PeriodStart")
+                        .HasColumnType("date");
+
+                    b.Property<int?>("StoreId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("UpdatedByUserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpdatedByUserId");
+
+                    b.HasIndex("StoreId", "PeriodStart", "Category")
+                        .IsUnique()
+                        .HasFilter("[StoreId] IS NOT NULL");
+
+                    b.ToTable("PeriodExpenses", t =>
+                        {
+                            t.HasCheckConstraint("CK_PeriodExpenses_Amount", "[Amount] >= 0");
+
+                            t.HasCheckConstraint("CK_PeriodExpenses_Category", "[Category] IN ('Salaries', 'Benefits', 'Utilities', 'Marketing', 'Repairs', 'Administrative', 'OtherControllable', 'Rent', 'PropertyTaxInsurance', 'Depreciation', 'Interest', 'HeadquartersOverhead')");
+
+                            t.HasCheckConstraint("CK_PeriodExpenses_Headquarters", "([StoreId] IS NULL AND [Category] = 'HeadquartersOverhead') OR ([StoreId] IS NOT NULL AND [Category] <> 'HeadquartersOverhead')");
+                        });
+                });
+
             modelBuilder.Entity("InventoryApi.Models.Product", b =>
                 {
                     b.Property<int>("Id")
@@ -1448,6 +1495,20 @@ namespace InventoryApi.Migrations
                         .IsRequired();
 
                     b.Navigation("ClosedBy");
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.PeriodExpense", b =>
+                {
+                    b.HasOne("InventoryApi.Models.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("InventoryApi.Models.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UpdatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("InventoryApi.Models.Product", b =>

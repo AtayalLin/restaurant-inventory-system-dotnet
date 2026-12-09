@@ -28,7 +28,8 @@ builder.Services.AddScoped<GoodsReceiptService>();    // 收貨入庫（PR 2-4�
 builder.Services.AddScoped<ReportService>();          // 營運報表（PR 2-5）
 builder.Services.AddScoped<WasteService>();           // 損耗登記（PR 2-10）
 builder.Services.AddScoped<InventoryCountService>();
-builder.Services.AddScoped<FoodVarianceService>();  // 盤點（PR 2-11）
+builder.Services.AddScoped<FoodVarianceService>();
+builder.Services.AddScoped<ProfitAndLossService>();  // 盤點（PR 2-11）
 
 // ---------- 認證：JWT ----------
 

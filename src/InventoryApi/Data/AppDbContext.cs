@@ -48,6 +48,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<InventoryCountLine> InventoryCountLines => Set<InventoryCountLine>();
     public DbSet<InventoryCountParticipant> InventoryCountParticipants => Set<InventoryCountParticipant>();
     public DbSet<PeriodClosing> PeriodClosings => Set<PeriodClosing>();
+    public DbSet<PeriodExpense> PeriodExpenses => Set<PeriodExpense>();
 
     /// <summary>
     /// 讀取系統設定（只有一筆）。那一筆萬一不存在（例如被誤刪），採用模型的預設值，
@@ -336,6 +337,24 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             count.HasOne<AppUser>().WithMany().HasForeignKey(c => c.ReturnedByUserId).OnDelete(DeleteBehavior.Restrict);
             count.HasOne<AppUser>().WithMany().HasForeignKey(c => c.CancelledByUserId).OnDelete(DeleteBehavior.Restrict);
             count.HasMany(c => c.Lines).WithOne().HasForeignKey(l => l.InventoryCountId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<PeriodExpense>(expense =>
+        {
+            expense.Property(e => e.Category).HasConversion<string>().HasMaxLength(30);
+            // 同一家店（或總部）、同一期、同一科目只有一筆；SQL Server 的唯一索引把 NULL 視為相同，總部也只會有一筆
+            expense.HasIndex(e => new { e.StoreId, e.PeriodStart, e.Category }).IsUnique();
+            expense.HasOne<Store>().WithMany().HasForeignKey(e => e.StoreId).OnDelete(DeleteBehavior.Restrict);
+            expense.HasOne<AppUser>().WithMany().HasForeignKey(e => e.UpdatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            expense.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_PeriodExpenses_Category",
+                    $"[Category] IN ({string.Join(", ", Enum.GetNames<ExpenseCategory>().Select(n => $"'{n}'"))})");
+                t.HasCheckConstraint("CK_PeriodExpenses_Amount", "[Amount] >= 0");
+                // 總部費用只能記在總部，總部只能記總部費用
+                t.HasCheckConstraint("CK_PeriodExpenses_Headquarters",
+                    $"([StoreId] IS NULL AND [Category] = '{nameof(ExpenseCategory.HeadquartersOverhead)}') OR ([StoreId] IS NOT NULL AND [Category] <> '{nameof(ExpenseCategory.HeadquartersOverhead)}')");
+            });
         });
 
         modelBuilder.Entity<PeriodClosing>(closing =>
