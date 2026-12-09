@@ -5,7 +5,32 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UserSecretsId>4a15b3c3-4ba1-4075-86f5-bc7d50a785b6</UserSecretsId>
+    <!-- 前端（frontend/，Vue 3＋TypeScript＋Vite）建置到 wwwroot。Docker 另有 Node 建置階段，建置時傳 -p:BuildFrontend=false -->
+    <FrontendRoot>$(MSBuildProjectDirectory)\..\..\frontend\</FrontendRoot>
+    <BuildFrontend Condition="'$(BuildFrontend)' == ''">true</BuildFrontend>
+    <!-- 前端由 UseStaticFiles 直接讀 wwwroot，不需要 SDK 的靜態資源管線（Static Web Assets）。
+         關掉的原因：它在專案評估時就鎖定 wwwroot 檔案清單，前端重建後檔名（hash）改變，會指向已刪除的舊檔而建置失敗 -->
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
   </PropertyGroup>
+
+  <ItemGroup>
+    <FrontendSource Include="$(FrontendRoot)src\**\*;$(FrontendRoot)index.html;$(FrontendRoot)package.json;$(FrontendRoot)vite.config.ts" />
+  </ItemGroup>
+
+  <!--
+    建置 API 時自動建置前端：前端原始碼比 wwwroot/index.html 新才執行（增量建置，沒改前端時不花時間）。
+    需要 Node.js；第一次會先安裝套件（npm ci）
+  -->
+  <Target Name="BuildFrontend" BeforeTargets="BeforeBuild" Condition="'$(BuildFrontend)' == 'true' And Exists('$(FrontendRoot)package.json')"
+          Inputs="@(FrontendSource)" Outputs="$(MSBuildProjectDirectory)\wwwroot\index.html">
+    <Exec Command="npm ci" WorkingDirectory="$(FrontendRoot)" Condition="!Exists('$(FrontendRoot)node_modules')" />
+    <Exec Command="npm run build" WorkingDirectory="$(FrontendRoot)" />
+    <!-- 建置結果的檔名含 hash：專案評估時抓到的是舊檔名，重建後重新收集，發佈時才不會複製已刪除的檔案 -->
+    <ItemGroup>
+      <Content Remove="wwwroot\**" />
+      <Content Include="wwwroot\**" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="Dapper" Version="2.1.100" />

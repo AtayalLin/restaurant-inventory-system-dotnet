@@ -7,11 +7,18 @@
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=csharp&logoColor=white)
 ![SQL Server](https://img.shields.io/badge/SQL%20Server-2022-CC2927?logo=microsoftsqlserver&logoColor=white)
+![Vue](https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
 ![CI](https://github.com/AtayalLin/restaurant-inventory-system-dotnet/actions/workflows/ci.yml/badge.svg)
 ![xUnit](https://img.shields.io/badge/tests-543%20passed%20(xUnit%20%2B%20Playwright)-success)
 ![Docker](https://img.shields.io/badge/Docker-一鍵啟動-2496ED?logo=docker&logoColor=white)
 
 ## 畫面
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/AtayalLin/restaurant-inventory-system-dotnet?quickstart=1)
+
+**不用安裝任何東西就能試用**：點上面的按鈕，GitHub 會在雲端開一個開發環境（.NET 10＋Node 24＋SQL Server），自動建置、建立資料表並打開瀏覽器，用示範帳號 `boss`、`manager1`、`staff1` 登入即可（使用試用者自己的 GitHub 帳號免費額度；第一次建立約需數分鐘）。
 
 **一鍵啟動**（需要 Docker）：`Copy-Item .env.example .env`、填入密碼與金鑰後執行 `docker compose --profile app up -d --build`，打開 **http://localhost:8088/**（詳見 [部署與持續整合](docs/部署與持續整合.md)）。用 `dotnet run` 開發時則是 http://localhost:5245/ 。
 
@@ -282,12 +289,13 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 
 ### 20. 前端：依身分、業態、規模客製化
 
-原生 HTML／CSS／JavaScript（不需要建置工具），由 API 伺服器直接提供。能不能顯示只看後端回傳的權限清單；業態設定檔決定主色與出餐方式（速食大按鈕、飲料出杯盤、正餐依份數、吃到飽備餐批次）；手機與平板改成底部分頁列。4 個 Playwright 測試用真的瀏覽器驗證三種身分的畫面、出餐扣庫存、切換業態、輸入費用後損益表更新（[前端介面說明](docs/前端介面說明.md)）。
+**Vue 3＋TypeScript（strict）＋Vite＋Pinia＋Vue Router**，建置結果放在 `wwwroot` 由 API 伺服器直接提供（同一個網址、不需要處理跨來源）。所有 API 回應都有對應後端 DTO 的 TypeScript 型別，建置時用 `vue-tsc` 做型別檢查；建置 API 時若前端原始碼有變動，MSBuild 會自動重建前端。介面採「廚房帳本」設計語言：暖白紙張底色、帳本式表格（等寬數字、雙線表頭）、自架字型（不依賴 CDN）。能不能顯示只看後端回傳的權限清單；業態設定檔決定主色與出餐方式（速食大按鈕、飲料出杯盤、正餐依份數、吃到飽備餐批次）；手機與平板改成底部分頁列。6 個 Playwright 測試用真的瀏覽器驗證三種身分的畫面、出餐扣庫存、切換業態、輸入費用後損益表更新、核准規則、食材修改（[前端介面說明](docs/前端介面說明.md)）。
 
 ### 21. 上線準備：一個指令跑起來，每次推送自動驗證
 
-- **Docker**：兩階段建置的映像（非 root 執行）＋ compose 的 `app` profile，資料庫健康檢查通過才啟動 API，第一次啟動自動建立資料表
-- **GitHub Actions**：每次推送在雲端啟動 SQL Server，建置並跑全部測試（含 Playwright 瀏覽器測試），結果掛在 README 的徽章
+- **Docker**：三階段建置的映像（Node 建置 Vue → .NET SDK 發佈 → ASP.NET 執行環境，非 root 執行）＋ compose 的 `app` profile，資料庫健康檢查通過才啟動 API，第一次啟動自動建立資料表
+- **GitHub Codespaces**：`.devcontainer/` 一鍵建立雲端開發環境，面試官點按鈕就能操作
+- **GitHub Actions**：每次推送在雲端啟動 SQL Server，先建置前端（含型別檢查），再建置並跑全部測試（含 Playwright 瀏覽器測試），結果掛在 README 的徽章
 - **安全預設值**：示範帳號（密碼公開）預設停用，只有開發環境與展示用 compose 明確開啟；`/health` 健康檢查
 
 ### 22. Code Review 核心檢查清單
@@ -315,10 +323,10 @@ EF Core 預設的外鍵是 `ON DELETE CASCADE`，誤刪一個食材時，所有�
 | 2-11 | 盤點：全盤與部分盤點、盲盤、依差異調整庫存（盤點期間照常營業）、盤點與確認分開、差異門檻要老闆確認（[PR 說明](docs/2-11-盤點.md)） | ✅ 完成 |
 | 2-12 | 實際 vs 理論食材差異（理論／已登記損耗／無法解釋三欄）、差異提醒、期間結算（結算後數字固定）（[PR 說明](docs/2-12-食材差異與期間結算.md)） | ✅ 完成 |
 | 2-13 | 費用輸入與損益表：依美國餐飲業統一會計制度（USAR），單店到主要成本、中型到門市淨利、大型連鎖到四牆利潤＋公司層級扣總部費用（[PR 說明](docs/2-13-損益表.md)） | ✅ 完成 |
-| 前端 | 完整的網頁介面：三種身分、四種業態、三種規模的客製化畫面，與全部 API 串接，含核准規則、庫存活動、食材與商品管理（[前端介面說明](docs/前端介面說明.md)） | ✅ 完成 |
-| 上線準備 | Docker 一鍵啟動、GitHub Actions 自動測試、健康檢查、正式環境停用示範帳號（[部署與持續整合](docs/部署與持續整合.md)） | ✅ 完成 |
+| 前端 | Vue 3＋TypeScript 網頁介面：三種身分、四種業態、三種規模的客製化畫面，與全部 API 串接，含核准規則、庫存活動、食材與商品管理（[前端介面說明](docs/前端介面說明.md)） | ✅ 完成 |
+| 上線準備 | Docker 一鍵啟動、GitHub Codespaces 線上試用、GitHub Actions 自動測試、健康檢查、正式環境停用示範帳號（[部署與持續整合](docs/部署與持續整合.md)） | ✅ 完成 |
 
-**整體進度約 90%**：剩下雲端部署（需要付費帳號，這個專案定位為可在本機完整展示的 demo）、即時通知（SignalR）與帳號管理畫面。
+**整體進度約 92%**：剩下即時通知（SignalR）、Redis 快取與帳號管理畫面；需要付費的雲端部署與 AI 功能列在「[可擴展建議](#可擴展建議)」。
 
 **設計原則**：同一套系統要讓大型連鎖與中小型餐廳都能使用、可依需求調整，每條業務規則都先參考業界做法（見設計文件「設計原則」一節）。
 
@@ -451,7 +459,7 @@ dotnet test            # 一次執行全部 543 個測試
 
 ## 本機執行
 
-需求：.NET 10 SDK、Docker Desktop
+需求：.NET 10 SDK、Node.js 24（建置前端）、Docker Desktop
 
 > **完整的本地測試流程**（含密碼產生教學、每一步怎麼確認成功、更換密碼、Playwright 畫面示範、常見問題）見 **[docs/本地測試流程.md](docs/本地測試流程.md)**。下面是精簡版。
 
@@ -478,7 +486,14 @@ dotnet ef database update --project src/InventoryApi
 dotnet run --project src/InventoryApi
 ```
 
-啟動後用瀏覽器打開 **http://localhost:5245/** 就是前端畫面。
+啟動後用瀏覽器打開 **http://localhost:5245/** 就是前端畫面（第一次建置會自動 `npm ci` 並建置前端）。
+
+只改前端時，可以開 Vite 開發伺服器（存檔即更新畫面，`/api` 自動轉到 5245 的 API）：
+
+```bash
+cd frontend
+npm run dev        # http://localhost:5173
+```
 
 `src/InventoryApi/InventoryApi.http` 收錄了所有 API 的測試請求，搭配 VS Code 的 REST Client 擴充即可直接送出：先執行「登入」請求，Token 會自動帶入後面的請求。
 
@@ -505,10 +520,17 @@ src/InventoryApi/
 ├─ Data/          AppDbContext（關聯、約束名稱、種子資料）、DbErrors（辨識約束違反）、
 │                 UtcDateTimeConverter（讀出的時間一律標成 UTC）、StoreLock（門市層級的應用程式鎖）
 ├─ Migrations/    EF Core 資料庫遷移
-└─ wwwroot/       前端（原生 HTML／CSS／JS）：index.html、css/app.css（設計系統與業態主題）、
-                  js/core.js（API、權限、業態與規模設定檔）、js/app.js（外框與路由）、js/pages.js（12 個頁面）、
-                  js/manage.js（核准規則、庫存活動、食材與商品管理）
+└─ wwwroot/       前端的建置結果（由 frontend/ 產生，不提交到 Git）
+frontend/                         前端：Vue 3＋TypeScript＋Vite
+├─ src/api/       client.ts（呼叫 API、Token、版本號）、types.ts（對應後端 DTO 的型別）
+├─ src/stores/    session.ts（Pinia：登入者、權限、設定、報表期間、門市）
+├─ src/router.ts  選單（依身分排序、依權限顯示）與路由守衛
+├─ src/views/     15 個頁面（首頁依身分分成老闆、店長、店員三種）
+├─ src/components/ KPI 卡片、長條圖、趨勢圖、損益表、門市選單、食材與商品編輯器
+├─ src/lib/       格式化、業態與規模設定檔、通知與載入狀態
+└─ src/styles/    app.css（設計系統、業態與身分主題、手機版）
 Dockerfile、docker-compose.yml   一鍵啟動（資料庫＋API＋前端）
+.devcontainer/                    GitHub Codespaces 雲端開發環境
 .github/workflows/ci.yml          GitHub Actions：每次推送自動建置並執行全部測試
 tests/InventoryApi.Tests/
 ├─ DatabaseFixture.cs          測試資料庫的建立與清除（所有測試共用、依序執行）
@@ -555,6 +577,18 @@ docs/
 ├─ 2-1-商品與配方管理.md ～ 2-8-權限清單與依身分的畫面.md   各 PR 的說明（背景、設計決策、驗證方式、Code Review 紀錄）
 └─ 報表索引量測-*.md           報表索引的原始量測結果（加索引前後、寫入成本、索引大小）
 ```
+
+## 可擴展建議
+
+以下功能需要付費的雲端服務或第三方 API 金鑰，這個 demo 刻意不做（目標是任何人都能免費試用），但架構上都已留好擴充點：
+
+| 方向 | 做法 | 為什麼沒做 | 已有的基礎 |
+|---|---|---|---|
+| **雲端正式部署** | Azure App Service＋Azure SQL，或 AWS ECS＋RDS；GitHub Actions 加部署步驟 | 需要雲端帳號與費用（資料庫最貴） | Docker 映像、健康檢查 `/health`、設定全部可用環境變數覆寫、啟動時自動遷移 |
+| **AI 叫貨與損耗分析** | 呼叫 LLM API：用自然語言問「上週哪些食材損耗異常」、依銷售趨勢產生叫貨建議的說明 | 需要 API 金鑰、依用量計費 | 營運報表、食材差異、損耗原因都已有結構化資料與 API，可直接當成 LLM 的工具（function calling） |
+| **POS 串接** | 從收銀系統的 Webhook 自動建立出餐紀錄 | 需要 POS 廠商的開發者帳號 | 出餐 API 已支援冪等請求編號，重送不會重複扣庫存 |
+| **供應商 EDI／電子發票** | 叫貨單核准後自動傳給供應商、收貨對帳電子發票 | 需要供應商或加值中心的介接 | 叫貨單有核准快照、收貨有實收與拒收明細 |
+| **推播通知** | 低庫存、待核准用 LINE 或 Email 通知 | LINE 官方帳號、寄信服務超過免費額度要付費 | 核准規則與庫存標準量已能算出「誰該被通知什麼」 |
 
 ## 相關專案
 
