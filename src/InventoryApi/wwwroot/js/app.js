@@ -3,6 +3,7 @@
 // ==========================================================================
 import { api, state, can, isOwner, saveToken, clearToken, readToken, errorText, esc, business, scale, ROLE_TEXT, taipeiDate } from './core.js';
 import { PAGES } from './pages.js';
+import { policies, campaigns } from './manage.js';
 
 /**
  * 選單：每一項要有的權限；各身分的排列順序不同（老闆先看經營數字、店長先看門市作業、店員只放現場作業）。
@@ -20,11 +21,13 @@ const NAV = {
   reports:  { ico: '📊', text: '營運報表',   show: () => can('reports.operations') },
   variance: { ico: '⚖️', text: '食材差異',   show: () => can('reports.operations') },
   pnl:      { ico: '💰', text: '損益表',     show: () => can('reports.operations') && can('costs.view') },
+  policies: { ico: '✅', text: '核准規則',   show: () => can('approvalPolicies.view') },
+  campaigns:{ ico: '📈', text: '庫存活動',   show: () => can('stockLevels.manage') },
   settings: { ico: '⚙️', text: '餐廳設定',   show: () => can('settings.manage') },
 };
 const ORDER = {
-  Owner: ['home', 'pnl', 'variance', 'orders', 'reports', 'count', 'stock', 'products', 'receive', 'waste', 'settings'],
-  Manager: ['home', 'stock', 'orders', 'receive', 'waste', 'count', 'reports', 'variance', 'pnl', 'products'],
+  Owner: ['home', 'pnl', 'variance', 'orders', 'reports', 'count', 'stock', 'products', 'policies', 'campaigns', 'receive', 'waste', 'settings'],
+  Manager: ['home', 'stock', 'orders', 'receive', 'waste', 'count', 'reports', 'variance', 'pnl', 'products', 'campaigns', 'policies'],
   Staff: ['home', 'serve', 'waste', 'receive', 'count', 'stock'],
 };
 
@@ -98,7 +101,7 @@ async function route() {
   let key = currentPage();
   if (!NAV[key] || !NAV[key].show()) key = 'home';
   highlightNav();
-  const page = PAGES[key];
+  const page = { ...PAGES, policies, campaigns }[key];
   $('page-title').textContent = typeof NAV[key].text === 'function' ? NAV[key].text() : NAV[key].text;
   $('page-subtitle').textContent = '';
   $('topbar-right').innerHTML = '';

@@ -14,8 +14,8 @@ export const state = {
 };
 
 /** 呼叫 API：自動帶 Token；401 時回到登入畫面。回傳 { ok, status, data } */
-export async function api(method, path, body) {
-  const headers = { 'Content-Type': 'application/json' };
+export async function api(method, path, body, extraHeaders = {}) {
+  const headers = { 'Content-Type': 'application/json', ...extraHeaders };
   const token = readToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   let response;

@@ -13,7 +13,7 @@ namespace InventoryApi.Controllers;
 /// <summary>登入與目前使用者資訊：/api/auth</summary>
 [ApiController]
 [Route("api/auth")]
-public class AuthController(AppDbContext db, IPasswordHasher<AppUser> hasher, TokenService tokens) : ControllerBase
+public class AuthController(AppDbContext db, IPasswordHasher<AppUser> hasher, TokenService tokens, IConfiguration config) : ControllerBase
 {
     // 帳號不存在時拿來比對的假雜湊，讓「帳號不存在」與「密碼錯誤」花費相近的時間（見 Login 註解）
     private static readonly string DummyHash =
@@ -33,6 +33,11 @@ public class AuthController(AppDbContext db, IPasswordHasher<AppUser> hasher, To
 
         // 兩種失敗回傳完全相同的訊息，同樣是為了不洩漏帳號是否存在
         if (user is null || verified == PasswordVerificationResult.Failed)
+            return Problem(statusCode: 401, title: "帳號或密碼錯誤");
+
+        // 示範帳號的密碼是公開的（README）：只在開發環境或明確開啟時可以登入（appsettings.json 預設關閉，
+        // appsettings.Development.json 開啟）。停用時回相同的訊息，不透露「帳號存在但被停用」
+        if (AppDbContext.DemoUsernames.Contains(user.Username) && !config.GetValue<bool>("DemoAccounts:Enabled"))
             return Problem(statusCode: 401, title: "帳號或密碼錯誤");
 
         var (token, expiresAt) = tokens.CreateToken(user);

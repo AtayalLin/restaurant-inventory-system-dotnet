@@ -1,0 +1,62 @@
+# 持續整合（CI）：每次推送或發 Pull Request，都在 GitHub 的機器上啟動一個 SQL Server，
+# 建置整個方案並執行全部測試（整合測試、單元測試、Playwright 端對端與前端瀏覽器測試）
+name: CI
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          # CI 專用、用完即丟的測試資料庫密碼（容器只存在這次執行，不對外開放），不是任何正式環境的密碼
+          MSSQL_SA_PASSWORD: "Ci_Only_Pa55w0rd!"
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Ci_Only_Pa55w0rd!' -C -Q 'SELECT 1' -b"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 20s
+
+    env:
+      # 測試會把資料庫名稱換成 InventoryDb_Test、InventoryDb_E2E，執行前建立、結束後刪除
+      ConnectionStrings__Default: "Server=localhost,1433;Database=InventoryDb;User Id=sa;Password=Ci_Only_Pa55w0rd!;TrustServerCertificate=True"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: 還原套件
+        run: dotnet restore
+
+      - name: 建置
+        run: dotnet build --no-restore
+
+      - name: 安裝 Playwright 的瀏覽器（端對端與前端測試用）
+        run: pwsh tests/InventoryApi.E2E/bin/Debug/net10.0/playwright.ps1 install --with-deps chromium
+
+      - name: 執行全部測試
+        run: dotnet test --no-build --logger "trx;LogFileName=results.trx" --results-directory TestResults
+
+      - name: 上傳測試結果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults

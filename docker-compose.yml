@@ -1,4 +1,8 @@
-# 本機開發用的 MS SQL Server；密碼從同目錄的 .env 讀取，不寫死在這裡
+# 本機用的 MS SQL Server＋（選用）整套系統；密碼與金鑰從同目錄的 .env 讀取，不寫死在這裡
+#
+# - 只啟動資料庫（開發時用 dotnet run 跑 API）：  docker compose up -d
+# - 一鍵啟動整套系統（資料庫＋API＋前端）：       docker compose --profile app up -d --build
+#   啟動後打開 http://localhost:8088/
 services:
   db:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -10,6 +14,29 @@ services:
       - "1433:1433"                         # 本機 1433 埠 → 容器 1433 埠
     volumes:
       - mssql-data:/var/opt/mssql           # 資料存在 volume，容器刪除後資料仍保留
+    healthcheck:                            # 資料庫真的可以連線了，API 才啟動
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -C -Q \"SELECT 1\" -b"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  api:
+    profiles: ["app"]                       # 只有加上 --profile app 才會啟動
+    build: .
+    container_name: inventory-api
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Default: "Server=db,1433;Database=InventoryDb;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True"
+      Jwt__Key: ${JWT_KEY}                  # JWT 簽章金鑰（至少 32 個字元），來自 .env
+      Database__MigrateOnStartup: "true"    # 第一次啟動時自動建立資料表與示範資料
+      # 這是展示用的組合，所以開啟密碼公開的示範帳號（boss、manager1、staff1）。
+      # 真的要給別人使用時改成 "false"，並建立自己的帳號
+      DemoAccounts__Enabled: "true"
+    ports:
+      - "8088:8080"                         # 本機 8088 埠 → 容器 8080 埠
 
 volumes:
   mssql-data:
