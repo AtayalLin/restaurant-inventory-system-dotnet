@@ -42,7 +42,8 @@ public class AuthorizationTests(DatabaseFixture db, ApiFactory api)
         // 用拿到的 Token 呼叫 /me，確認 Token 內容正確
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.AccessToken);
         var me = await client.GetFromJsonAsync<CurrentUserResponse>("/api/auth/me");
-        Assert.Equal(new CurrentUserResponse(2, "manager1", Roles.Manager, 1), me);
+        // 權限清單另外由 PermissionTests 驗證；record 內的清單是參考比較，這裡逐欄比對身分
+        Assert.Equal((2, "manager1", Roles.Manager, (int?)1), (me!.Id, me.Username, me.Role, me.StoreId));
     }
 
     [Fact]

@@ -3,6 +3,7 @@
     <Project Path="src/InventoryApi/InventoryApi.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/InventoryApi.E2E/InventoryApi.E2E.csproj" />
     <Project Path="tests/InventoryApi.Tests/InventoryApi.Tests.csproj" />
   </Folder>
 </Solution>

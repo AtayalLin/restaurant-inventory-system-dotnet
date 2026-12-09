@@ -36,14 +36,24 @@ public class AuthController(AppDbContext db, IPasswordHasher<AppUser> hasher, To
             return Problem(statusCode: 401, title: "帳號或密碼錯誤");
 
         var (token, expiresAt) = tokens.CreateToken(user);
-        return new LoginResponse(token, expiresAt, user.Username, user.Role, user.StoreId);
+        return new LoginResponse(token, expiresAt, user.Username, user.Role, user.StoreId, await PermissionsForAsync(user.Role));
     }
 
     // GET /api/auth/me：回傳 Token 內的身分資訊，前端用來決定顯示哪些選單
     [HttpGet("me")]
-    public ActionResult<CurrentUserResponse> Me() => new CurrentUserResponse(
-        int.Parse(User.FindFirstValue(AppClaims.UserId)!),
-        User.FindFirstValue(AppClaims.Username)!,
-        User.FindFirstValue(AppClaims.Role)!,
-        User.GetStoreScope());
+    public async Task<ActionResult<CurrentUserResponse>> Me()
+    {
+        var role = User.FindFirstValue(AppClaims.Role)!;
+        return new CurrentUserResponse(
+            int.Parse(User.FindFirstValue(AppClaims.UserId)!),
+            User.FindFirstValue(AppClaims.Username)!,
+            role,
+            User.GetStoreScope(),
+            await PermissionsForAsync(role));
+    }
+
+    /// <summary>權限清單依角色與「目前的」系統設定計算（老闆能不能建單、收貨取決於設定）</summary>
+    /// <remarks>只有老闆的權限和設定有關：店長、員工不讀設定，登入就不會因為設定表查詢失敗而受影響</remarks>
+    private async Task<IReadOnlyList<string>> PermissionsForAsync(string role) =>
+        Permissions.For(role, role == Roles.Owner && (await db.GetSystemSettingAsync()).OwnerCanCreatePurchaseOrders);
 }

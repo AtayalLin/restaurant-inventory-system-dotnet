@@ -17,4 +17,10 @@ public static class Roles
 
     /// <summary>可修改食材資料的角色（[Authorize] 的 Roles 以逗號分隔代表「任一即可」）</summary>
     public const string OwnerOrManager = Owner + "," + Manager;
+
+    /// <summary>
+    /// 三種角色都可以（例如出餐、收貨、登記損耗這些現場作業）：明確列出來，而不是只要求登入。
+    /// 白名單：之後新增的角色（例如唯讀的稽核）預設不能扣庫存，和權限清單「不認得的角色沒有權限」一致
+    /// </summary>
+    public const string AnyStoreRole = Owner + "," + Manager + "," + Staff;
 }

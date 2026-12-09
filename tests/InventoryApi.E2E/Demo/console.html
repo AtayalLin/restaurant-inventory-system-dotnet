@@ -1,0 +1,769 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>進銷存操作台（示範）</title>
+<!--
+  Playwright 示範用的操作台：只呼叫 API、把結果顯示出來，不含任何業務規則。
+  由 DemoWalkthroughTests 載入（http://demo.local/），/api/* 的請求由 Playwright 轉送到真正啟動的 API。
+
+  依身分顯示不同的畫面（PR 2-8）：
+  - 「能不能顯示」只看登入回應的權限清單（data-perm）：沒有權限的區塊一定不顯示。頁面不自己判斷角色能做什麼
+  - 「首頁擺哪些、怎麼排、什麼顏色」看角色（LAYOUTS）：只在有權限的區塊裡挑選與排序
+  - 隱藏按鈕只是讓畫面好用；真正的權限檢查在 API（員工直接呼叫報表 API 一樣是 403）
+-->
+<style>
+  :root { --bg:#f4f1ea; --card:#fffdf8; --ink:#2b2622; --muted:#7a7068; --line:#e3dccf;
+          --head:#2b2622; --accent:#8a6d3b; --ok:#2f7d4f; --bad:#b3261e; --size:15px; }
+  /* 角色配色：老闆深藍金、店長綠、店員橘（字與按鈕較大，適合現場觸控） */
+  body.role-owner   { --head:#1d2740; --accent:#b8902a; --bg:#eef0f5; }
+  body.role-manager { --head:#1f4636; --accent:#2e7d55; --bg:#edf3ef; }
+  body.role-staff   { --head:#6b3410; --accent:#d96a17; --bg:#f8efe6; --size:17px; }
+  * { box-sizing: border-box; }
+  /* 捲動到某個元素時，保留固定在頂端那一塊的高度，元素才不會被它蓋住 */
+  html { scroll-padding-top: 150px; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:var(--size)/1.5 "Microsoft JhengHei","Noto Sans TC",sans-serif;
+         transition: background .4s; }
+  /* 標題、步驟說明、權限列固定在頂端：頁面往下捲時仍看得到目前的步驟 */
+  #top { position:sticky; top:0; z-index:10; background:var(--bg); padding-bottom:6px; transition: background .4s; }
+  header { display:flex; align-items:center; gap:16px; padding:10px 20px; background:var(--head); color:#fff; transition: background .4s; }
+  header h1 { margin:0; font-size:18px; letter-spacing:1px; flex:1; }
+  #view { font-size:14px; opacity:.9; }
+  #who { font-size:14px; padding:4px 12px; border-radius:999px; background:#ffffff26; }
+  #caption { margin:10px 20px 0; padding:9px 16px; border-left:5px solid var(--accent); background:var(--card);
+             font-size:17px; font-weight:bold; min-height:44px; }
+  #status { margin:6px 20px 0; display:flex; gap:12px; align-items:center; flex-wrap:wrap; min-height:28px; font-size:14px; }
+  #message.bad { color:var(--bad); font-weight:bold; } #message.ok { color:var(--ok); font-weight:bold; }
+  #perms span { display:inline-block; margin:2px 4px 2px 0; padding:1px 8px; border-radius:999px; font-size:12px;
+                background:var(--accent); color:#fff; }
+  main { display:grid; grid-template-columns: repeat(3, 1fr); gap:12px; padding:10px 20px 16px; align-items:start; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
+  section h2 { margin:0 0 6px; font-size:15px; color:var(--accent); }
+  section.hidden { display:none; }
+  label { display:block; font-size:13px; color:var(--muted); margin-top:5px; }
+  input, select { width:100%; padding:5px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  button { margin-top:7px; padding:6px 12px; border:0; border-radius:6px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+  button.secondary { background:#6b625a; }
+  button:disabled { background:#c9c2b8; cursor:not-allowed; }
+  body.role-staff #serve { width:100%; padding:14px; font-size:20px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:3px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:normal; }
+  td button { margin:0; padding:2px 10px; font-size:13px; }
+  .low { color:var(--bad); font-weight:bold; }
+  .changed { animation: flash 1.6s ease; }
+  @keyframes flash { 0%{background:#ffe08a;} 100%{background:transparent;} }
+  .status-pill { display:inline-block; padding:1px 8px; border-radius:999px; background:#eee5d6; }
+  #sec-log { grid-column: 1 / -1; max-height:150px; overflow:auto; font:13px/1.6 Consolas, monospace; }
+  #sec-log div { padding:1px 0; border-bottom:1px dashed var(--line); }
+  .s2 { color:var(--ok); } .s4, .s5 { color:var(--bad); }
+  .big-number { font-size:26px; font-weight:bold; color:var(--accent); }
+  /* ===== 老闆的總覽儀表板：重點數字＋圖表 ===== */
+  :root { --mark:#2370cd; --warn:#fbb315; }   /* 資料圖形用的藍（已用 dataviz 驗證工具檢查亮度、彩度、對比）；警示黃只用於狀態 */
+  #sec-overview { grid-column: 1 / -1; }
+  .kpis { display:grid; grid-template-columns: repeat(6, 1fr); gap:10px; margin-bottom:10px; }
+  .kpi { background:#fff; border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
+  .kpi .label { font-size:13px; color:var(--muted); }
+  .kpi .value { font-size:28px; font-weight:bold; line-height:1.2; font-variant-numeric: tabular-nums; }
+  .kpi .unit { font-size:14px; color:var(--muted); margin-left:2px; }
+  .kpi .sub { font-size:12px; color:var(--muted); }
+  .kpi.attention { border-color:var(--warn); box-shadow: 0 0 0 2px #fbb31555; }
+  .badge { display:inline-flex; gap:4px; align-items:center; padding:1px 8px; border-radius:999px; font-size:12px;
+           background:var(--warn); color:#3a2a00; font-weight:bold; }
+  .charts { display:grid; grid-template-columns: 1fr 1.3fr; gap:12px; }
+  .chart { background:#fff; border:1px solid var(--line); border-radius:10px; padding:8px 12px; position:relative; }
+  .chart h3 { margin:0 0 6px; font-size:14px; font-weight:normal; color:var(--ink); }
+  .bar-row { display:grid; grid-template-columns: 72px 1fr; align-items:center; gap:8px; margin:6px 0; font-size:13px; }
+  .bar-track { position:relative; height:22px; }
+  .bar { height:100%; width:0; background:var(--mark); border-radius:0 4px 4px 0; transition: width .9s cubic-bezier(.2,.8,.2,1); }
+  .bar-row:hover .bar { filter: brightness(1.12); }
+  .bar-value { position:absolute; top:2px; font-size:13px; color:var(--ink); white-space:nowrap; transition: left .9s cubic-bezier(.2,.8,.2,1); }
+  #trend { width:100%; height:150px; display:block; }
+  #trend .grid { stroke:#ece6da; stroke-width:1; }
+  #trend .axis { fill:var(--muted); font-size:11px; }
+  #trend .line { fill:none; stroke:var(--mark); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+  #trend .dot { fill:var(--mark); stroke:#fff; stroke-width:2; }
+  #trend .hit { fill:transparent; cursor:pointer; }
+  #trend .direct { fill:var(--ink); font-size:12px; font-weight:bold; }
+  #tooltip { position:fixed; pointer-events:none; z-index:20; background:#1d2740; color:#fff; font-size:13px;
+             padding:4px 8px; border-radius:6px; opacity:0; transition: opacity .15s; white-space:nowrap; }
+  details summary { cursor:pointer; color:var(--muted); font-size:13px; margin-top:8px; }
+  @media (prefers-reduced-motion: reduce) { .bar, .bar-value { transition:none; } }
+</style>
+</head>
+<body>
+<div id="top">
+<header><h1>餐飲進銷存操作台（API 示範）</h1><span id="view">尚未登入</span><span id="who">—</span></header>
+<div id="caption">準備開始示範</div>
+<div id="status"><span id="message"></span><span id="perms"></span></div>
+</div>
+<main id="main">
+  <section id="sec-login">
+    <h2>登入</h2>
+    <div class="row">
+      <div><label for="username">帳號</label><input id="username" autocomplete="off"></div>
+      <div><label for="password">密碼</label><input id="password" type="password"></div>
+    </div>
+    <button id="login">登入</button>
+  </section>
+
+  <!-- ===== 老闆的首頁 ===== -->
+  <section id="sec-overview" data-perm="reports.chain">
+    <h2>全部門市・今天</h2>
+    <div class="kpis">
+      <div class="kpi"><div class="label">營業額</div><span class="value" id="kpiSales">—</span><span class="unit">元</span><div class="sub" id="kpiSalesSub"></div></div>
+      <div class="kpi" id="kpiCostCard"><div class="label">食材成本率</div><span class="value" id="kpiCost">—</span><span class="unit">%</span><div class="sub" id="kpiCostSub">食材成本 ÷ 營業額</div></div>
+      <div class="kpi"><div class="label">進貨金額</div><span class="value" id="kpiPurchase">—</span><span class="unit">元</span><div class="sub">只算實收</div></div>
+      <div class="kpi"><div class="label">庫存價值</div><span class="value" id="kpiValuation">—</span><span class="unit">元</span><div class="sub">庫存 × 單價</div></div>
+      <div class="kpi"><div class="label">損耗</div><span class="value" id="kpiWaste">—</span><span class="unit">元</span><div class="sub" id="kpiWasteSub">登記的已知損失</div></div>
+      <div class="kpi" id="kpiPendingCard"><div class="label">待核准叫貨單</div><span class="value" id="kpiPending">—</span><span class="unit">張</span><div class="sub" id="kpiPendingSub"></div></div>
+    </div>
+    <div class="charts">
+      <div class="chart"><h3>各門市營業額（今天）</h3><div id="storeBars"></div></div>
+      <div class="chart"><h3>近 7 天營業額（全部門市）</h3><svg id="trend" role="img" aria-label="近 7 天營業額折線圖"></svg></div>
+    </div>
+    <details><summary>表格檢視（各門市明細）</summary>
+      <table><thead><tr><th>門市</th><th>份數</th><th>營業額</th><th>成本率</th><th>進貨</th></tr></thead><tbody id="overview"></tbody></table>
+    </details>
+  </section>
+
+  <section id="sec-settings" data-perm="settings.manage">
+    <h2>餐廳設定</h2>
+    <div id="settingsNow" style="font-size:14px">—</div>
+    <div class="row">
+      <div><label for="presetScale">規模</label><select id="presetScale">
+        <option value="SingleStore">單店</option><option value="MultiStore">中型（數家門市）</option><option value="Chain">大型連鎖</option></select></div>
+      <div><label for="presetType">業態</label><select id="presetType">
+        <option value="QuickService">速食</option><option value="Beverage">飲料</option><option value="FullService">正餐</option><option value="Buffet">吃到飽</option></select></div>
+    </div>
+    <button id="applyPreset">套用建議值</button>
+  </section>
+
+  <section id="sec-pending" data-perm="purchaseOrders.approve">
+    <h2>待核准的叫貨單</h2>
+    <table><thead><tr><th>單號</th><th>門市</th><th>金額</th><th></th></tr></thead><tbody id="pending"></tbody></table>
+  </section>
+
+  <!-- ===== 店員的首頁 ===== -->
+  <section id="sec-serve" data-perm="serve">
+    <h2>出餐</h2>
+    <label for="product">商品</label><select id="product"></select>
+    <label for="serveQty">份數</label><input id="serveQty" type="number" value="1">
+    <button id="serve">出餐</button>
+  </section>
+
+  <section id="sec-waste" data-perm="waste.log">
+    <h2>登記損耗</h2>
+    <div class="row">
+      <div><label for="wasteIngredient">食材</label><select id="wasteIngredient"></select></div>
+      <div><label for="wasteQty">數量</label><input id="wasteQty" type="number"></div>
+    </div>
+    <label for="wasteReason">原因</label>
+    <select id="wasteReason">
+      <option value="Expired">過期腐壞</option><option value="Dropped">掉落污染</option><option value="PrepError">做錯重做</option>
+      <option value="OverPrep">備料過量</option><option value="StaffMeal">員工餐</option><option value="Comp">招待</option><option value="Donation">捐贈</option>
+    </select>
+    <label for="wasteNote">備註（選填）</label><input id="wasteNote">
+    <button id="logWaste">登記損耗</button>
+    <table style="margin-top:6px"><thead><tr><th>今天</th><th>數量</th><th>原因</th><th>登記者</th></tr></thead><tbody id="wasteList"></tbody></table>
+  </section>
+
+  <section id="sec-lowstock" data-perm="reports.lowStock">
+    <h2>該補貨的食材（低於安全庫存）</h2>
+    <table><thead><tr><th>食材</th><th>庫存</th><th>安全庫存</th></tr></thead><tbody id="lowstock"></tbody></table>
+  </section>
+
+  <!-- ===== 共用（依權限） ===== -->
+  <section id="sec-stock" data-perm="ingredients.view">
+    <h2>食材庫存</h2>
+    <table><thead><tr id="stockHead"></tr></thead><tbody id="stock"></tbody></table>
+    <button id="refresh" class="secondary">重新整理</button>
+  </section>
+
+  <section id="sec-po-create" data-perm="purchaseOrders.create">
+    <h2>叫貨</h2>
+    <div class="row">
+      <div><label for="poIngredient">食材</label><select id="poIngredient"></select></div>
+      <div><label for="poQty">數量</label><input id="poQty" type="number"></div>
+    </div>
+    <button id="createPo">建立叫貨單</button>
+  </section>
+
+  <section id="sec-order" data-perm="purchaseOrders.view">
+    <h2>目前的叫貨單</h2>
+    <div id="order">還沒有選擇叫貨單</div>
+    <button id="approvePo" data-perm="purchaseOrders.approve">核准</button>
+    <div data-perm="purchaseOrders.close">
+      <label for="closeReason">結案原因</label><input id="closeReason">
+      <button id="closePo" class="secondary">短收結案</button>
+    </div>
+  </section>
+
+  <section id="sec-receive" data-perm="receipts.create">
+    <h2>收貨入庫</h2>
+    <div id="receiveOrder" style="font-size:14px">請先從下表選擇叫貨單</div>
+    <table><thead><tr><th>單號</th><th>狀態</th><th>品項</th><th></th></tr></thead><tbody id="receivable"></tbody></table>
+    <div class="row">
+      <div><label for="accepted">實收</label><input id="accepted" type="number"></div>
+      <div><label for="rejected">拒收</label><input id="rejected" type="number" value="0"></div>
+    </div>
+    <label for="rejectReason">拒收原因</label><input id="rejectReason">
+    <button id="receive">收貨</button>
+    <button id="replay" class="secondary">（示範）用剛才的版本號再送一次</button>
+  </section>
+
+  <section id="sec-report" data-perm="reports.operations">
+    <h2>每日營運快報（今天）</h2>
+    <button id="report">查詢快報</button>
+    <table id="reportTable" style="margin-top:6px"></table>
+  </section>
+
+  <div id="tooltip"></div>
+  <section id="sec-count" data-perm="inventoryCounts.count">
+    <h2>盤點</h2>
+    <div id="countInfo" style="font-size:14px">目前沒有進行中的盤點</div>
+    <div class="row" data-perm="inventoryCounts.manage" id="countStartRow">
+      <div><label for="countScope">盤點範圍</label><select id="countScope"><option value="">全部食材（全盤）</option></select></div>
+      <button id="startCount">開始盤點</button>
+    </div>
+    <table style="margin-top:6px"><thead><tr id="countHead"></tr></thead><tbody id="countLines"></tbody></table>
+    <button id="saveCount">儲存數量</button>
+    <button id="submitCount" class="secondary">送出</button>
+    <div id="countReview" style="display:none;margin-top:6px">
+      <div id="countSummary" style="font-size:14px"></div>
+      <button id="confirmCount" data-perm="inventoryCounts.confirm">確認並調整庫存</button>
+      <button id="returnCount" class="secondary" data-perm="inventoryCounts.confirm">退回重盤</button>
+    </div>
+  </section>
+
+  <section id="sec-waste-report" data-perm="reports.operations">
+    <h2>損耗報表（今天）</h2>
+    <button id="wasteReport">查詢損耗</button>
+    <div id="wasteSummary" style="margin-top:6px;font-size:14px"></div>
+    <table id="wasteReportTable"></table>
+  </section>
+
+  <section id="sec-log"><h2>API 呼叫紀錄（方法 路徑 → 狀態碼）</h2></section>
+</main>
+
+<script>
+  let me = null, order = null, lastReceiptVersion = null, settings = null;
+  const $ = id => document.getElementById(id);
+  // 後端回傳的文字（食材、商品、門市名稱、錯誤訊息）一律先跳脫再放進 HTML：名稱是使用者輸入的，
+  // 不跳脫的話，名稱裡的 <img onerror=...> 會在別人（例如老闆）的畫面上執行，偷走 Token
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);   // 台灣日期
+  const can = perm => !!me && me.permissions.includes(perm);
+  const shown = id => !$(id).classList.contains('hidden');   // 只替畫面上有顯示的區塊載入資料
+
+  // 角色只決定「首頁擺哪些區塊、順序、配色」；區塊能不能出現由權限決定（見 applyLayout）
+  const LAYOUTS = {
+    Owner:   { view: '總部視角・全部門市', sections: ['sec-overview', 'sec-pending', 'sec-settings', 'sec-count', 'sec-order', 'sec-stock'] },
+    Manager: { view: '門市管理', sections: ['sec-stock', 'sec-po-create', 'sec-order', 'sec-pending', 'sec-receive', 'sec-waste', 'sec-count', 'sec-report', 'sec-waste-report'] },
+    Staff:   { view: '現場作業', sections: ['sec-serve', 'sec-waste', 'sec-count', 'sec-receive', 'sec-lowstock', 'sec-stock'] },
+  };
+  const PERM_LABELS = {
+    'serve': '出餐', 'ingredients.view': '看食材', 'ingredients.manage': '管理食材', 'ingredients.manageHeadquarters': '總部食材與單價',
+    'costs.view': '看金額', 'products.view': '看商品', 'products.manage': '管理商品', 'products.manageHeadquarters': '總部商品', 'purchaseOrders.view': '看叫貨單',
+    'purchaseOrders.create': '叫貨', 'purchaseOrders.approve': '核准', 'purchaseOrders.approveOwnerLevel': '核准超出規則的單', 'purchaseOrders.cancel': '取消叫貨',
+    'purchaseOrders.close': '結案', 'receipts.create': '收貨', 'waste.log': '登記損耗', 'stockLevels.manage': '庫存標準量',
+    'approvalPolicies.view': '看核准規則', 'approvalPolicies.manage': '定核准規則', 'settings.manage': '系統設定',
+    'reports.lowStock': '低庫存清單', 'inventoryCounts.count': '盤點', 'inventoryCounts.manage': '開始盤點',
+    'inventoryCounts.confirm': '確認盤點', 'reports.operations': '營運報表', 'reports.chain': '總部報表',
+  };
+
+  window.demoCaption = text => { $('caption').textContent = text; };
+
+  async function api(method, path, body) {
+    const res = await fetch(path, {
+      method, headers: { 'Content-Type': 'application/json', ...(me ? { Authorization: 'Bearer ' + me.accessToken } : {}) },
+      body: body ? JSON.stringify(body) : undefined });
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : null;
+    const line = document.createElement('div');
+    line.className = 's' + String(res.status)[0];
+    line.textContent = `${method} ${path} → ${res.status}${data && data.title ? '　' + data.title : ''}`;
+    $('sec-log').appendChild(line); line.scrollIntoView({ block: 'nearest' });
+    return { status: res.status, data };
+  }
+  window.demoApi = api;   // 示範「直接呼叫 API」：畫面上沒有按鈕，後端照樣會擋
+
+  function message(text, ok) { const m = $('message'); m.textContent = text; m.className = ok ? 'ok' : 'bad'; }
+  function flash(el) { el.classList.remove('changed'); void el.offsetWidth; el.classList.add('changed'); }
+
+  /** 依權限顯示區塊與按鈕，依角色排列首頁 */
+  function applyLayout() {
+    const layout = LAYOUTS[me.role] || { view: me.role, sections: [] };
+    document.body.className = 'role-' + me.role.toLowerCase();
+    $('view').textContent = layout.view + (me.storeId ? `・門市 ${me.storeId}` : '');
+    const main = $('main');
+    document.querySelectorAll('main > section').forEach(s => s.classList.add('hidden'));
+    $('sec-login').classList.remove('hidden');
+    main.appendChild($('sec-login'));
+    for (const id of layout.sections) {
+      const section = $(id);
+      const allowed = id === 'sec-count' ? (can('inventoryCounts.count') || can('inventoryCounts.confirm')) : can(section.dataset.perm);
+      if (allowed) { section.classList.remove('hidden'); main.appendChild(section); }
+    }
+    main.appendChild($('sec-log')); $('sec-log').classList.remove('hidden');
+    // 區塊內的按鈕也依權限顯示
+    document.querySelectorAll('section [data-perm]').forEach(el => { el.style.display = can(el.dataset.perm) ? '' : 'none'; });
+    $('perms').innerHTML = `權限 ${me.permissions.length} 項：` + me.permissions.map(p => `<span>${esc(PERM_LABELS[p] || p)}</span>`).join('');
+  }
+
+  async function loadStock() {
+    if (!shown('sec-stock') && !shown('sec-po-create') && !shown('sec-waste')) return;
+    const { status, data } = await api('GET', '/api/ingredients');
+    if (status !== 200) return;
+    const rows = me.storeId ? data : data.filter(i => i.storeId === 1);   // 老闆看全部門市，示範只列總店
+    // 建議叫貨量給維護標準量的人看（老闆、店長）；不跟著「老闆可以建單」設定變動
+    const showCost = can('costs.view'), showSuggest = can('stockLevels.manage');
+    $('stockHead').innerHTML = '<th>食材</th><th>庫存</th><th>安全庫存</th>' +
+      (showCost ? '<th>單價</th>' : '') + (showSuggest ? '<th>建議叫貨</th>' : '');
+    $('stock').innerHTML = rows.map(i =>
+      `<tr data-id="${i.id}"><td>${esc(i.name)}</td><td class="stock ${i.belowSafetyStock ? 'low' : ''}">${i.stockHiddenForCount ? '🔒 盤點中' : `${i.stock} ${esc(i.unit)}`}</td>` +
+      `<td>${i.safetyStock}</td>` + (showCost ? `<td>${i.unitCost}</td>` : '') +
+      (showSuggest ? `<td>${i.stockHiddenForCount ? '—' : (i.suggestedOrderQty ?? '（未設定）')}</td>` : '') + '</tr>').join('');
+    flash($('stock'));
+    const options = rows.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('');
+    $('poIngredient').innerHTML = options; $('wasteIngredient').innerHTML = options;
+    $('countScope').innerHTML = '<option value="">全部食材（全盤）</option>' + options.replace(/<option value="(\d+)">/g, '<option value="$1">只盤 ');
+  }
+
+  async function loadProducts() {
+    if (!shown('sec-serve')) return;
+    const { status, data } = await api('GET', '/api/products');
+    if (status === 200) $('product').innerHTML = data.filter(p => p.storeId === 1)
+      .map(p => `<option value="${p.id}">${esc(p.name)}${can('costs.view') ? `（${p.price} 元）` : ''}</option>`).join('');
+  }
+
+  // ===== 老闆的總覽儀表板 =====
+  const money = n => Math.round(n).toLocaleString('zh-TW');
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /** 數字從 0 跑到目標值（約 0.9 秒）；使用者設定「減少動態效果」時直接顯示 */
+  function countUp(el, target, format = money) {
+    if (target == null) { el.textContent = '-'; return; }
+    if (reduceMotion) { el.textContent = format(target); return; }
+    const start = performance.now();
+    const tick = now => {
+      const t = Math.min((now - start) / 900, 1), eased = 1 - Math.pow(1 - t, 3);
+      el.textContent = format(target * eased);
+      if (t < 1) requestAnimationFrame(tick); else el.textContent = format(target);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  function tooltip(text, event) {
+    const tip = $('tooltip');
+    if (!text) { tip.style.opacity = 0; return; }
+    tip.textContent = text; tip.style.opacity = 1;
+    tip.style.left = (event.clientX + 14) + 'px'; tip.style.top = (event.clientY - 30) + 'px';
+  }
+
+  /** 各門市營業額：水平長條（只有一組數值，單一顏色；數值直接標在長條旁） */
+  function renderStoreBars(rows) {
+    const max = Math.max(...rows.map(r => r.sales), 1);
+    $('storeBars').innerHTML = rows.map(r => `<div class="bar-row" data-tip="${esc(r.storeName)}：營業額 ${money(r.sales)} 元、${r.servings} 份">` +
+      `<span>${esc(r.storeName)}</span><div class="bar-track"><div class="bar"></div><span class="bar-value">${money(r.sales)}</span></div></div>`).join('');
+    document.querySelectorAll('#storeBars .bar-row').forEach((row, i) => {
+      row.onmousemove = e => tooltip(row.dataset.tip, e); row.onmouseleave = () => tooltip(null);
+      const pct = rows[i].sales / max * 85;   // 最長的長條佔 85%，右邊留空間給數值標籤
+      requestAnimationFrame(() => requestAnimationFrame(() => {     // 下一個畫面才設定寬度，長條才會「長出來」
+        row.querySelector('.bar').style.width = Math.max(pct, 0.5) + '%';
+        row.querySelector('.bar-value').style.left = `calc(${Math.max(pct, 0.5)}% + 6px)`;
+      }));
+    });
+  }
+
+  /** 近 7 天營業額：折線（2px 線、8px 點、淡色格線；滑鼠移到點上顯示當天數字；最後一天直接標示） */
+  function renderTrend(days) {
+    const svg = $('trend'), W = svg.clientWidth || 520, H = 150, L = 44, R = 46, T = 14, B = 22;
+    const max = Math.max(...days.map(d => d.sales), 1) * 1.15;
+    const x = i => L + i * (W - L - R) / (days.length - 1), y = v => T + (H - T - B) * (1 - v / max);
+    const grid = [0, 0.5, 1].map(f => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(max * f)}" y2="${y(max * f)}"/>` +
+      `<text class="axis" x="${L - 6}" y="${y(max * f) + 4}" text-anchor="end">${money(max * f)}</text>`).join('');
+    const labels = days.map((d, i) => `<text class="axis" x="${x(i)}" y="${H - 6}" text-anchor="middle">${d.date.slice(5).replace('-', '/')}</text>`).join('');
+    const path = days.map((d, i) => `${i ? 'L' : 'M'}${x(i)},${y(d.sales)}`).join(' ');
+    const dots = days.map((d, i) => `<circle class="dot" cx="${x(i)}" cy="${y(d.sales)}" r="4"/>` +
+      `<circle class="hit" cx="${x(i)}" cy="${y(d.sales)}" r="14" data-tip="${d.date}：營業額 ${money(d.sales)} 元、${d.servings} 份"/>`).join('');
+    const last = days[days.length - 1];
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.innerHTML = grid + labels + `<path class="line" d="${path}"/>` + dots +
+      `<text class="direct" x="${x(days.length - 1) + 8}" y="${y(last.sales) + 4}">${money(last.sales)}</text>`;
+    const line = svg.querySelector('.line'), len = line.getTotalLength();
+    if (!reduceMotion) {   // 線從左畫到右
+      line.style.strokeDasharray = len; line.style.strokeDashoffset = len;
+      line.getBoundingClientRect();
+      line.style.transition = 'stroke-dashoffset 1.1s ease-out'; line.style.strokeDashoffset = 0;
+    }
+    svg.querySelectorAll('.hit').forEach(c => { c.onmousemove = e => tooltip(c.dataset.tip, e); c.onmouseleave = () => tooltip(null); });
+  }
+
+  async function loadOverview() {
+    if (!shown('sec-overview')) return;
+    const comparison = await api('GET', `/api/reports/store-comparison?from=${today}&to=${today}`);
+    if (comparison.status === 200) {
+      const rows = comparison.data;
+      const sales = rows.reduce((a, r) => a + r.sales, 0), cost = rows.reduce((a, r) => a + r.foodCost, 0);
+      countUp($('kpiSales'), sales);
+      $('kpiSalesSub').textContent = `${rows.reduce((a, r) => a + r.servings, 0)} 份、${rows.filter(r => r.sales > 0).length} 家門市有營業`;
+      const costRate = sales > 0 ? cost / sales * 100 : null;
+      countUp($('kpiCost'), costRate, n => n.toFixed(1));
+      // 和老闆設定的目標比較（依規模與業態帶入的建議值，可以自己調整）：超過目標時加上警示
+      const target = settings?.targetFoodCostPercent;
+      const over = costRate != null && target != null && costRate > target;
+      $('kpiCostCard').classList.toggle('attention', over);
+      $('kpiCostSub').innerHTML = target == null ? '食材成本 ÷ 營業額'
+        : `目標 ${target}%` + (over ? '　<span class="badge">⚠ 超過目標</span>' : '');
+      countUp($('kpiPurchase'), rows.reduce((a, r) => a + r.purchaseAmount, 0));
+      renderStoreBars(rows);
+      $('overview').innerHTML = rows.map(s =>
+        `<tr><td>${esc(s.storeName)}</td><td>${s.servings}</td><td>${s.sales}</td>` +
+        `<td>${s.foodCostPercent == null ? '-' : s.foodCostPercent + '%'}</td><td>${s.purchaseAmount}</td></tr>`).join('');
+    }
+    const wasteReport = await api('GET', `/api/reports/waste?from=${today}&to=${today}`);
+    if (wasteReport.status === 200) {
+      countUp($('kpiWaste'), wasteReport.data.totalCost);
+      $('kpiWasteSub').textContent = wasteReport.data.wastePercentOfSales == null ? '登記的已知損失' : `占營業額 ${wasteReport.data.wastePercentOfSales}%`;
+    }
+    const valuation = await api('GET', '/api/reports/inventory-valuation');
+    if (valuation.status === 200) countUp($('kpiValuation'), valuation.data.totalValue);
+    const from = new Date(Date.now() + 8 * 3600e3 - 6 * 86400e3).toISOString().slice(0, 10);
+    const trend = await api('GET', `/api/reports/daily-summary?from=${from}&to=${today}`);
+    if (trend.status === 200) renderTrend(trend.data.days);
+  }
+
+  /** 待核准的張數：有待核准時，數字卡加上警示黃的外框與「需要處理」標籤（圖示＋文字，不只靠顏色） */
+  function showPendingCount(count, more) {
+    if (!shown('sec-overview')) return;
+    countUp($('kpiPending'), count, n => Math.round(n) + (more && n >= count ? '+' : ''));
+    $('kpiPendingCard').classList.toggle('attention', count > 0);
+    $('kpiPendingSub').innerHTML = count > 0 ? '<span class="badge">⚠ 需要處理</span>' : '都處理完了';
+  }
+
+  async function loadPending() {
+    if (!shown('sec-pending')) return;
+    const { status, data } = await api('GET', '/api/purchase-orders?status=Pending&take=20');
+    if (status !== 200) return;
+    $('pending').innerHTML = data.map(o => {
+      const allowed = canApprove(o);
+      return `<tr data-id="${o.id}"><td>#${o.id}</td><td>${o.storeId}</td><td>${o.totalAmount ?? '-'}</td>` +
+        `<td>${allowed ? `<button class="approve" data-id="${o.id}">核准</button>` : '需要老闆核准'}</td></tr>`;
+    }).join('') || '<tr><td colspan="4">沒有待核准的單</td></tr>';
+    showPendingCount(data.length, data.length === 20);   // 只查最新 20 筆：剛好 20 筆時顯示「20+」
+    document.querySelectorAll('#pending button.approve').forEach(b => b.onclick = () => approve(data.find(o => o.id == b.dataset.id)));
+    flash($('pending'));
+  }
+
+  async function loadReceivable() {
+    if (!shown('sec-receive')) return;
+    // 由伺服器依狀態篩選（已核准、部分到貨各查一次），比較舊的待收貨單不會被其他狀態的新單擠掉
+    const approved = await api('GET', '/api/purchase-orders?status=Approved&take=20');
+    const partial = await api('GET', '/api/purchase-orders?status=PartiallyReceived&take=20');
+    if (approved.status !== 200 || partial.status !== 200) return;
+    const open = [...partial.data, ...approved.data];
+    $('receivable').innerHTML = open.map(o =>
+      `<tr><td>#${o.id}</td><td>${statusText[o.status]}</td><td>${o.lines.map(l => `${esc(l.ingredientName)} ${l.orderedQty}${esc(l.unit)}`).join('、')}</td>` +
+      `<td><button class="pick" data-id="${o.id}">選擇</button></td></tr>`).join('') || '<tr><td colspan="4">沒有待收貨的單</td></tr>';
+    document.querySelectorAll('#receivable button.pick').forEach(b => b.onclick = () => {
+      order = open.find(o => o.id == b.dataset.id); showOrder(); message(`已選擇叫貨單 #${order.id}`, true); });
+  }
+
+  /** 能不能核准這張單：規則內的單（approvalLevel 由後端判斷）只要有核准權限；超出規則的單要有 approveOwnerLevel。只看權限，不看角色 */
+  const canApprove = o => can('purchaseOrders.approve') && (o.approvalLevel === 'Manager' || can('purchaseOrders.approveOwnerLevel'));
+
+  const statusText = { Pending: '待核准', Approved: '已核准', PartiallyReceived: '部分到貨', Received: '已到齊', Closed: '短收結案', Cancelled: '已取消' };
+  function showOrder() {
+    if (!order) return;
+    $('order').innerHTML = `<b>叫貨單 #${order.id}</b>　<span class="status-pill">${statusText[order.status] || esc(order.status)}</span><br>` +
+      `核准層級：${order.approvalLevel === 'Owner' ? '需要老闆核准' : '店長可以核准'}` +
+      (can('costs.view') ? `　金額：${order.totalAmount} 元` : '');
+    // 不能核准的單（例如店長遇到需要老闆核准的單）：按鈕停用（後端也會回 403）
+    $('approvePo').disabled = !(order.status === 'Pending' && canApprove(order));
+    $('receiveOrder').innerHTML = `選擇的叫貨單：<b>#${order.id}</b>　<span class="status-pill">${statusText[order.status] || esc(order.status)}</span>`;
+    flash($('order'));
+  }
+
+  async function approve(target) {
+    const { status, data } = await api('POST', `/api/purchase-orders/${target.id}/approve`, { rowVersion: target.rowVersion });
+    if (status === 200) { order = data; showOrder(); message(`叫貨單 #${data.id} 已核准`, true); await loadPending(); }
+    else message(`不能核准（${status}）：${data.title}`, false);
+  }
+
+  $('login').onclick = async () => {
+    document.body.dataset.loading = '1';   // 從按下登入就標記，畫面切換到 loadAll 結束之間都算載入中
+    const { status, data } = await api('POST', '/api/auth/login', { username: $('username').value, password: $('password').value });
+    if (status !== 200) { delete document.body.dataset.loading; message('登入失敗：' + data.title, false); return; }
+    me = data;
+    const roles = { Owner: '老闆', Manager: '店長', Staff: '店員' };
+    $('who').textContent = `${data.username}（${roles[data.role]}）`;
+    applyLayout();
+    message('登入成功', true);
+    // 換人登入：上一個人選的叫貨單，新身分不一定看得到（例如他店的單）。重新查詢，查得到才保留
+    lastReceiptVersion = null;
+    if (order) {
+      const again = await api('GET', `/api/purchase-orders/${order.id}`);
+      order = again.status === 200 ? again.data : null;
+    }
+    if (order) showOrder(); else { $('order').textContent = '還沒有選擇叫貨單'; $('receiveOrder').textContent = '請先從下表選擇叫貨單'; }
+    $('reportTable').innerHTML = '';
+    await loadAll();
+  };
+
+  /** 替畫面上顯示的區塊載入資料（登入與權限更新後都要執行，新出現的區塊才不會是空的） */
+  const SCALE = { SingleStore: '單店', MultiStore: '中型', Chain: '大型連鎖' };
+  const TYPE = { QuickService: '速食', Beverage: '飲料', FullService: '正餐', Buffet: '吃到飽' };
+  const FIELD = { ownerCanCreatePurchaseOrders: '老闆可以建單', reportingPeriod: '報表期間', periodAnchorDate: '13 期起始日',
+                  targetFoodCostPercent: '食材成本率目標', targetLaborCostPercent: '人事成本率目標' };
+
+  /** 系統設定（所有登入者都看得到）：規模、業態、目標值；老闆的設定區塊顯示目前的值與已自訂的項目 */
+  async function loadSettings() {
+    const { status, data } = await api('GET', '/api/settings');
+    if (status !== 200) { settings = null; return; }   // 失敗時不沿用上一個人的設定
+    settings = data;
+    $('settingsNow').innerHTML =
+      `<b>${SCALE[data.scale] || esc(data.scale)}・${TYPE[data.businessType] || esc(data.businessType)}</b>　` +
+      `報表期間：${data.reportingPeriod === 'CalendarMonth' ? '自然月' : '13 期'}<br>` +
+      `目標：食材 ${data.targetFoodCostPercent}%＋人事 ${data.targetLaborCostPercent}%＝主要成本 ${data.targetPrimeCostPercent}%<br>` +
+      `老闆可以建單：${data.ownerCanCreatePurchaseOrders ? '是' : '否（日常叫貨與收貨交給門市）'}` +
+      (data.customizations.length ? `<br>已自訂：${data.customizations.map(f => esc(FIELD[f] || f)).join('、')}` : '<br>全部使用建議值');
+    $('presetScale').value = data.scale; $('presetType').value = data.businessType;
+  }
+
+  /** 今天登記的損耗（員工也看得到，但沒有金額） */
+  async function loadWasteList() {
+    if (!shown('sec-waste')) return;
+    const { status, data } = await api('GET', `/api/waste?from=${today}&to=${today}`);
+    if (status !== 200) return;
+    $('wasteList').innerHTML = data.items.map(e =>
+      `<tr><td>${esc(e.ingredientName)}</td><td>${e.quantity}${esc(e.unit)}</td><td>${esc(e.reasonText)}${e.note ? '（' + esc(e.note) + '）' : ''}</td><td>${esc(e.createdBy)}</td></tr>`)
+      .join('') || '<tr><td colspan="4">今天還沒有損耗</td></tr>';
+    flash($('wasteList'));
+  }
+
+  // ===== 盤點（PR 2-11） =====
+  let currentCount = null;
+  const COUNT_STATUS = { InProgress: '盤點中', Submitted: '待確認', Completed: '已完成', Cancelled: '已取消' };
+
+  /** 目前進行中（盤點中或待確認）的盤點單；盲盤：盤點中誰都看不到系統數量，送出後只有確認的人看得到 */
+  async function loadCount() {
+    if (!shown('sec-count')) return;
+    const list = await api('GET', '/api/inventory-counts?take=10');
+    // 老闆看得到所有門市的單：只看示範操作的總店（和開始盤點用同一家）
+    const storeId = me.storeId ?? 1;
+    const open = list.status === 200
+      ? list.data.find(c => c.storeId === storeId && (c.status === 'InProgress' || c.status === 'Submitted')) : null;
+    currentCount = open ? (await api('GET', `/api/inventory-counts/${open.id}`)).data : null;
+    renderCount();
+  }
+
+  function renderCount() {
+    const c = currentCount;
+    $('countReview').style.display = 'none';
+    if (!c) { $('countInfo').textContent = '目前沒有進行中的盤點'; $('countHead').innerHTML = ''; $('countLines').innerHTML = ''; return; }
+    const editable = c.status === 'InProgress' && can('inventoryCounts.count');
+    const reviewing = c.lines.some(l => l.systemQty != null);
+    $('countInfo').innerHTML = `盤點單 <b>#${c.id}</b>（${c.scope === 'Full' ? '全盤' : '部分盤點'}）　<span class="status-pill">${COUNT_STATUS[c.status]}</span>` +
+      `　已盤 ${c.countedLineCount}／${c.lineCount} 項`;
+    $('countHead').innerHTML = '<th>食材</th><th>盤點數量</th>' + (reviewing ? '<th>系統數量</th><th>差異</th><th>差異金額</th>' : '');
+    $('countLines').innerHTML = c.lines.map(l => `<tr><td>${esc(l.name)}</td><td>` +
+      (editable ? `<input type="number" data-ingredient="${l.ingredientId}" value="${l.countedQty ?? ''}" style="width:110px"> ${esc(l.unit)}`
+                : `${l.countedQty ?? '—'} ${esc(l.unit)}`) + '</td>' +
+      (reviewing ? `<td>${l.systemQty}</td><td class="${l.varianceQty < 0 ? 'low' : ''}">${l.varianceQty > 0 ? '+' : ''}${l.varianceQty}</td><td>${l.varianceValue}</td>` : '') +
+      '</tr>').join('');
+    $('saveCount').style.display = $('submitCount').style.display = editable ? '' : 'none';
+    if (c.status === 'Submitted' && reviewing) {
+      $('countReview').style.display = '';
+      $('countSummary').innerHTML = `系統庫存價值 ${c.systemValue} 元，差異金額 <b>${c.varianceValue}</b> 元（差異 ${c.variancePercent ?? '-'}%）` +
+        (c.requiresOwnerApproval ? '　<span class="badge">⚠ 超過門檻，需要老闆確認</span>' : '');
+    }
+    flash($('countLines'));
+  }
+
+  async function loadAll() {
+    // 載入中標記：各區塊陸續填入資料時版面會移動，示範腳本等載入完才移動游標點擊（否則可能點到移位後的別的按鈕）
+    document.body.dataset.loading = '1';
+    try {
+      await loadSettings();
+      await loadCount();
+      await loadWasteList();
+      await loadStock(); await loadProducts(); await loadOverview(); await loadPending(); await loadReceivable(); await loadLowStock();
+    } finally {
+      delete document.body.dataset.loading;
+    }
+  }
+
+  async function loadLowStock() {
+    if (!shown('sec-lowstock')) return;
+    const { status, data } = await api('GET', '/api/reports/low-stock');
+    if (status === 200) $('lowstock').innerHTML = data.map(r =>
+      `<tr><td>${esc(r.name)}</td><td class="low">${r.stockHiddenForCount ? '🔒 盤點中' : r.stock}</td><td>${r.safetyStock}</td></tr>`).join('') || '<tr><td colspan="3">目前都夠</td></tr>';
+  }
+
+  /**
+   * 重新查詢權限與設定（/api/auth/me 依目前的系統設定計算）：老闆在別的分頁改了設定，畫面不用重新登入就會更新。
+   * 權限變了就重新排版、載入全部區塊；只有目標值變了，重新算儀表板的「超過目標」
+   */
+  async function refreshPermissions() {
+    if (!me) return false;
+    const { status, data } = await api('GET', '/api/auth/me');
+    if (status !== 200) return false;   // 例如 Token 過期：不再接著送一定會失敗的請求
+    if (data.permissions.join() !== me.permissions.join()) {
+      me.permissions = data.permissions; applyLayout(); message('權限已更新', true);
+      await loadAll();
+      return true;
+    }
+    const oldTarget = settings?.targetFoodCostPercent;
+    await loadSettings();
+    if (settings?.targetFoodCostPercent !== oldTarget) await loadOverview();   // 目標值沒變就不重畫儀表板
+    return false;
+  }
+  window.addEventListener('focus', refreshPermissions);
+  $('refresh').onclick = async () => { if (!await refreshPermissions()) await loadStock(); };
+
+  $('serve').onclick = async () => {
+    const { status, data } = await api('POST', `/api/products/${$('product').value}/serve`, { quantity: Number($('serveQty').value) });
+    if (status === 200) message('出餐完成', true);
+    else if (status === 422) message('庫存不足，整筆不扣：' + data.shortages.map(s => `${s.name} 需要 ${s.required}、` + (s.available == null ? '盤點中不顯示庫存' : `只有 ${s.available}`)).join('；'), false);
+    else message(`失敗（${status}）`, false);
+    await loadStock(); await loadLowStock();
+  };
+
+  $('createPo').onclick = async () => {
+    const { status, data } = await api('POST', '/api/purchase-orders',
+      { note: 'Playwright 示範', lines: [{ ingredientId: Number($('poIngredient').value), quantity: Number($('poQty').value) }] });
+    if (status === 201) { order = data; showOrder(); message(`叫貨單 #${data.id} 已建立`, true); await loadPending(); await loadStock(); }
+    else message(`失敗（${status}）：${data.title}`, false);
+  };
+
+  $('approvePo').onclick = () => approve(order);
+
+  $('applyPreset').onclick = async () => {
+    const { status, data } = await api('POST', '/api/settings/preset', { scale: $('presetScale').value, businessType: $('presetType').value });
+    if (status !== 200) { message(`套用失敗（${status}）：${data?.title ?? ''}`, false); return; }
+    message(`已套用「${SCALE[data.scale]}・${TYPE[data.businessType]}」的建議值`, true);
+    // 設定會改變權限（例如大型連鎖的老闆不再叫貨、收貨）與目標值：重新查詢權限與設定，更新畫面
+    await refreshPermissions();
+  };
+
+  async function receive(rowVersion) {
+    const rejected = Number($('rejected').value);
+    const body = { rowVersion, lines: [{ ingredientId: order.lines[0].ingredientId, acceptedQty: Number($('accepted').value),
+      rejectedQty: rejected, rejectReason: rejected > 0 ? $('rejectReason').value : null }] };
+    const { status, data } = await api('POST', `/api/purchase-orders/${order.id}/receipts`, body);
+    if (status === 201) {
+      lastReceiptVersion = rowVersion;
+      order.status = data.purchaseOrderStatus; order.rowVersion = data.purchaseOrderRowVersion;
+      showOrder(); message('收貨完成，實收的量已入庫', true);
+    } else message(`收貨失敗（${status}）：${data.title}`, false);
+    await loadStock(); await loadReceivable();
+  }
+  $('receive').onclick = () => receive(order.rowVersion);
+  $('replay').onclick = () => receive(lastReceiptVersion);
+
+  $('closePo').onclick = async () => {
+    const { status, data } = await api('POST', `/api/purchase-orders/${order.id}/close`, { reason: $('closeReason').value });
+    if (status === 200) { order = data; showOrder(); message('已短收結案', true); } else message(`失敗（${status}）：${data.title}`, false);
+  };
+
+  /**
+   * 產生請求編號（UUID v4）。crypto.randomUUID() 只能在 HTTPS 或 localhost 使用，
+   * 示範頁面載入在 http://demo.local，所以用任何來源都能用的 crypto.getRandomValues 自己組
+   */
+  function newRequestId() {
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;   // 版本 4、RFC 4122 變體
+    const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+
+  // 這一次登記的請求編號：失敗（例如網路逾時）後重按，沿用同一個編號，伺服器其實已經寫入時只會回傳第一次的結果；
+  // 成功後才換新的編號給下一筆登記
+  let wasteRequestId = newRequestId();
+  $('logWaste').onclick = async () => {
+    const button = $('logWaste'); button.disabled = true;   // 送出期間停用按鈕，避免連點兩下
+    try {
+      const { status, data } = await api('POST', '/api/waste', { requestId: wasteRequestId, lines: [{
+        ingredientId: Number($('wasteIngredient').value), quantity: Number($('wasteQty').value),
+        reason: $('wasteReason').value, note: $('wasteNote').value || null }] });
+      if (status === 201) {
+        wasteRequestId = newRequestId();
+        message(`已登記損耗：${data.map(e => `${e.ingredientName} ${e.quantity}${e.unit}（${e.reasonText}）`).join('、')}`, true);
+      } else {
+        // 內容錯誤（400）或內容和這個編號第一次的內容不同（422）：使用者會修改內容再送，換新的編號
+        if (status === 400 || status === 422) wasteRequestId = newRequestId();
+        message(`登記失敗（${status}）：${data?.title ?? ''}`, false);
+      }
+      await loadStock(); await loadWasteList(); await loadLowStock();
+    } catch (e) {
+      message('連線失敗，請再按一次「登記損耗」（不會重複扣庫存）', false);
+    } finally {
+      button.disabled = false;
+    }
+  };
+
+  $('wasteReport').onclick = async () => {
+    const { status, data } = await api('GET', `/api/reports/waste?from=${today}&to=${today}`);
+    if (status !== 200) { $('wasteSummary').textContent = `${status}：${data?.title ?? '沒有權限'}`; return; }
+    $('wasteSummary').innerHTML = `損耗合計 <b>${data.totalCost}</b> 元` +
+      (data.wastePercentOfSales == null ? '' : `，占營業額 <b>${data.wastePercentOfSales}%</b>`);
+    $('wasteReportTable').innerHTML = '<tr><th>原因</th><th>筆數</th><th>金額</th><th>占比</th></tr>' +
+      data.byReason.map(r => `<tr><td>${esc(r.reasonText)}</td><td>${r.entries}</td><td>${r.cost}</td><td>${r.sharePercent == null ? '-' : r.sharePercent + '%'}</td></tr>`).join('');
+    flash($('wasteReportTable'));
+  };
+
+  $('startCount').onclick = async () => {
+    // 部分盤點（循環盤點）：只盤選擇的食材，例如每週盤高價、易壞的食材
+    const pick = $('countScope').value;
+    const body = pick ? { ingredientIds: [Number(pick)] } : {};
+    if (!me.storeId) body.storeId = 1;   // 老闆要指定門市（示範只操作總店）
+    const { status, data } = await api('POST', '/api/inventory-counts', body);
+    if (status === 201) message(`已開始盤點（盤點單 #${data.id}）`, true); else message(`開始失敗（${status}）：${data?.title ?? ''}`, false);
+    await loadCount();
+  };
+
+  $('saveCount').onclick = async () => {
+    // 送出所有有數量的欄位：後端會略過「數量沒變、沒帶時間（或時間相同）」的項目，不會換掉別人輸入的快照與輸入者
+    const lines = [...document.querySelectorAll('#countLines input[data-ingredient]')]
+      .filter(i => i.value !== '')
+      .map(i => ({ ingredientId: Number(i.dataset.ingredient), countedQty: Number(i.value) }));
+    if (lines.length === 0) { message('請先輸入數量', false); return; }
+    const { status, data } = await api('PUT', `/api/inventory-counts/${currentCount.id}/lines`, { lines });
+    if (status === 200) { currentCount = data; renderCount(); message(`已儲存 ${lines.length} 項`, true); }
+    else message(`儲存失敗（${status}）：${data?.title ?? ''}`, false);
+  };
+
+  $('submitCount').onclick = async () => {
+    const { status, data } = await api('POST', `/api/inventory-counts/${currentCount.id}/submit`, {});
+    if (status === 200) message('已送出，等待店長確認', true); else message(`送出失敗（${status}）：${data?.title ?? ''}`, false);
+    await loadCount();
+  };
+
+  $('confirmCount').onclick = async () => {
+    const id = currentCount.id;
+    const { status, data } = await api('POST', `/api/inventory-counts/${id}/confirm`, { rowVersion: currentCount.rowVersion });
+    if (status === 200) message(`盤點單 #${id} 已確認，庫存已依差異調整（差異金額 ${data.varianceValue} 元）`, true);
+    else message(`不能確認（${status}）：${data?.title ?? ''}`, false);
+    await loadCount(); await loadStock();
+  };
+
+  $('returnCount').onclick = async () => {
+    const { status, data } = await api('POST', `/api/inventory-counts/${currentCount.id}/return`, { reason: '差異太大，請再數一次', rowVersion: currentCount.rowVersion });
+    if (status === 200) message('已退回重盤', true); else message(`退回失敗（${status}）：${data?.title ?? ''}`, false);
+    await loadCount();
+  };
+
+  $('report').onclick = async () => {
+    const { status, data } = await api('GET', `/api/reports/daily-summary?from=${today}&to=${today}`);
+    if (status !== 200) { $('reportTable').innerHTML = `<tr><td style="color:var(--bad)">${status}：${esc(data?.title || '沒有權限')}</td></tr>`; return; }
+    const d = data.days[0];
+    $('reportTable').innerHTML = `<tr><th>份數</th><th>營業額</th><th>食材成本</th><th>成本率</th><th>進貨金額</th></tr>` +
+      `<tr><td>${d.servings}</td><td>${d.sales}</td><td>${d.foodCost}</td><td>${d.foodCostPercent == null ? '-' : d.foodCostPercent + '%'}</td><td>${d.purchaseAmount}</td></tr>`;
+    flash($('reportTable'));
+  };
+</script>
+</body>
+</html>

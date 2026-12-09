@@ -50,6 +50,13 @@ Content-Type: application/json
 
 { "name": "青蔥", "unit": "g", "stock": 500, "safetyStock": 100, "minOrderQty": 300, "storeId": 2 }
 
+### 3-1. 店長自訂單價（應回 403「食材單價由總部設定」：單價影響叫貨的核准上限，下單的人不能自己決定）
+POST {{host}}/api/ingredients
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "洋蔥", "unit": "g", "stock": 500, "safetyStock": 100, "minOrderQty": 300, "unitCost": 0.03 }
+
 ### 4. 驗證失敗：名稱空白、庫存負數（應回 400，並列出錯誤欄位）
 POST {{host}}/api/ingredients
 Authorization: Bearer {{token}}
@@ -71,9 +78,13 @@ Content-Type: application/json
 
 { "name": "高麗菜", "unit": "g", "stock": 4700, "safetyStock": 1000, "minOrderQty": 3000, "rowVersion": "AAAAAAAAB9U=" }
 
-### 7. 刪除被配方使用的食材（應回 409）
+### 7. 店長刪除總部設定過單價的食材（應回 403：否則可以「刪掉再同名重建」，繞過總部的單價與最低訂購量）
 DELETE {{host}}/api/ingredients/1
 Authorization: Bearer {{token}}
+
+### 7-1. 老闆刪除被配方使用的食材（應回 409；請先執行 13-0 以老闆登入）
+DELETE {{host}}/api/ingredients/1
+Authorization: Bearer {{bossToken}}
 
 ### ==================== 出餐 ====================
 
@@ -108,3 +119,499 @@ Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "quantity": 1 }
+
+### ==================== 商品與配方（PR 2-1） ====================
+# 規則：老闆建立「總部商品」，店長只能調整售價與上下架；店長建立「店限定商品」，可以完整管理
+
+### 13-0. 以老闆登入（總部）
+# @name bossLogin
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{ "username": "boss", "password": "Demo@1234" }
+
+###
+@bossToken = {{bossLogin.response.body.accessToken}}
+
+### 13. 列出商品與配方（店長只看到總店的商品，配方附食材名稱與單位）
+GET {{host}}/api/products
+Authorization: Bearer {{token}}
+
+### 14. 老闆替總店建立總部商品（應回 201，source = Headquarters）
+# @name hqProduct
+POST {{host}}/api/products
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "name": "豬肉蓋飯", "price": 110, "storeId": 1, "recipe": [ { "ingredientId": 2, "quantity": 120 }, { "ingredientId": 3, "quantity": 250 } ] }
+
+###
+@hqProductId = {{hqProduct.response.body.id}}
+
+### 15. 店長修改總部商品的配方（應回 403「總部商品的名稱與配方只能由總部修改」）
+# 修改商品要帶 rowVersion（樂觀鎖），這裡直接取用第 14 個請求回傳的值
+PUT {{host}}/api/products/{{hqProductId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "豬肉蓋飯", "recipe": [ { "ingredientId": 2, "quantity": 300 } ], "rowVersion": "{{hqProduct.response.body.rowVersion}}" }
+
+### 15-1. 老闆修改總部商品的配方（應回 200；再執行一次會回 409，因為版本號已經改變）
+PUT {{host}}/api/products/{{hqProductId}}
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "name": "豬肉蓋飯", "recipe": [ { "ingredientId": 2, "quantity": 130 }, { "ingredientId": 3, "quantity": 250 } ], "rowVersion": "{{hqProduct.response.body.rowVersion}}" }
+
+### 16. 店長調整總部商品的門市售價（應回 200，price = 99）
+PATCH {{host}}/api/products/{{hqProductId}}/store-settings
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "price": 99 }
+
+### 17. 店長新增店限定商品（應回 201，source = StoreExclusive）
+# @name storeProduct
+POST {{host}}/api/products
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "高麗菜湯", "price": 40, "recipe": [ { "ingredientId": 1, "quantity": 80 } ] }
+
+###
+@storeProductId = {{storeProduct.response.body.id}}
+
+### 18. 配方使用左營店的食材（應回 400）
+POST {{host}}/api/products
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "偷用他店雞蛋", "price": 30, "recipe": [ { "ingredientId": 101, "quantity": 1 } ] }
+
+### 19. 下架店限定商品後出餐（先下架應回 200，再執行 19-1 出餐應回 404）
+PATCH {{host}}/api/products/{{storeProductId}}/store-settings
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "isActive": false }
+
+### 19-1. 出餐已下架的商品（應回 404）
+POST {{host}}/api/products/{{storeProductId}}/serve
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "quantity": 1 }
+
+### 20. 刪除有出餐紀錄的商品（先執行第 8 個請求出餐，應回 409「請改為下架」）
+DELETE {{host}}/api/products/1
+Authorization: Bearer {{bossToken}}
+
+### 21. 刪除沒有出餐紀錄的店限定商品（應回 204）
+DELETE {{host}}/api/products/{{storeProductId}}
+Authorization: Bearer {{token}}
+
+### ==================== 叫貨單（PR 2-2） ====================
+# 規則：店長建單與修改；門市還沒有核准規則時只有老闆能核准（需帶 rowVersion，規則見第 27～31 個請求）；待核准、已核准都可以取消
+# 請依序執行：22 → 23 → 24 → 25 → 26
+
+### 22. 店長建立叫貨單（應回 201，status = Pending，總金額 710）
+# @name po
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "note": "週末備貨", "lines": [ { "ingredientId": 1, "quantity": 3000 }, { "ingredientId": 2, "quantity": 2000 } ] }
+
+###
+@poId = {{po.response.body.id}}
+
+### 22-1. 低於最低訂購量（高麗菜最低 3000g、只提醒）：應回 201，warnings 會列出提醒
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 1, "quantity": 1000 } ] }
+
+### 22-2. 老闆建立叫貨單但沒有指定門市（應回 400：老闆管理多家門市，必須指定 storeId；正確的寫法見第 27-1 個請求）
+# 大型連鎖可以在系統設定關閉「老闆可以建單」，關閉後老闆建單回 403
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 1, "quantity": 3000 } ] }
+
+### 23. 店長修改數量（應回 200；版本號會改變）
+# @name poUpdated
+PUT {{host}}/api/purchase-orders/{{poId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 1, "quantity": 4000 } ], "rowVersion": "{{po.response.body.rowVersion}}" }
+
+### 24. 老闆用「修改前」的版本核准（應回 409：老闆不會核准到自己沒看過的內容）
+POST {{host}}/api/purchase-orders/{{poId}}/approve
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "rowVersion": "{{po.response.body.rowVersion}}" }
+
+### 25. 老闆用最新版本核准（應回 200，status = Approved）
+POST {{host}}/api/purchase-orders/{{poId}}/approve
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "rowVersion": "{{poUpdated.response.body.rowVersion}}" }
+
+### 25-1. 列出待核准的叫貨單（老闆看得到所有門市）
+GET {{host}}/api/purchase-orders?status=Pending
+Authorization: Bearer {{bossToken}}
+
+### 26. 取消叫貨單（應回 200，status = Cancelled；再執行一次會回 409）
+POST {{host}}/api/purchase-orders/{{poId}}/cancel
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "reason": "供應商缺貨" }
+
+### ==================== 核准規則與系統設定（PR 2-3） ====================
+# 規則：核准只看金額；老闆設定規則（可一次套用多家門市），店長在規則內自行核准，超過就要老闆核准
+# 請依序執行：27 → 28 → 29 → 30
+
+### 27. 查看系統設定（所有登入者都可以；預設 ownerCanCreatePurchaseOrders = true，單店小餐廳的老闆可以直接叫貨）
+GET {{host}}/api/settings
+Authorization: Bearer {{token}}
+
+### 27-1. 老闆直接叫貨（應回 201，status = Approved：老闆本身就是核准者）
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "storeId": 1, "lines": [ { "ingredientId": 1, "quantity": 3000 } ] }
+
+### 28. 老闆替總店設定平常規則：單張上限 500 元、每週累計上限 800 元（應回 201）
+# 一次套用多家門市：storeIds 填多個門市即可。注意：這會改變第 24、25 個請求的結果（總店有了規則）
+POST {{host}}/api/approval-policies
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "storeIds": [ 1 ], "name": "總店平常規則", "maxOrderAmount": 500, "maxWeeklyAmount": 800 }
+
+### 29. 店長叫 3000g 高麗菜（150 元，規則內：應回 201，approvalLevel = Manager），之後店長可以自己核准
+# @name withinPolicy
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 1, "quantity": 3000 } ] }
+
+### 29-1. 店長自行核准規則內的單（應回 200）
+POST {{host}}/api/purchase-orders/{{withinPolicy.response.body.id}}/approve
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "rowVersion": "{{withinPolicy.response.body.rowVersion}}" }
+
+### 30. 店長叫 3000g 豬肉片（840 元，超過單張上限 500 元：approvalLevel = Owner，approvalReason 說明原因）
+# 店長按核准會回 403，只有老闆能核准
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 2, "quantity": 3000 } ] }
+
+### 31. 列出核准規則（老闆看全部；店長只看得到自己門市，而且不能修改）
+GET {{host}}/api/approval-policies
+Authorization: Bearer {{token}}
+
+### ==================== 庫存標準量（PR 2-3b） ====================
+# 規則：安全庫存與最大庫存量由門市維護；建議叫貨量＝最大庫存量 − 現有庫存 − 未到貨數量（待核准＋已核准在途）
+# 庫存活動可以一次調整多項食材，期間內套用，到期自動回到平常值；每次修改都留紀錄
+# 請依序執行：32 → 33 → 34 → 35 → 36
+
+### 32. 店長設定高麗菜平常的最大庫存量 8000g（rowVersion 請換成第 2 個請求查到的值）
+# 修改時沒帶 maxStockQty 會保留原值；最大庫存量不可小於安全庫存（0＝不設定）
+PUT {{host}}/api/ingredients/1
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "高麗菜", "unit": "g", "stock": 5000, "safetyStock": 1000, "maxStockQty": 8000, "rowVersion": "請換成最新的 rowVersion" }
+
+### 33. 查看高麗菜：stockLevel 是今天有效的標準量；pendingQty（待核准）與 inTransitQty（已核准在途）分開；suggestedOrderQty 是建議叫貨量
+GET {{host}}/api/ingredients/1
+Authorization: Bearer {{token}}
+
+### 34. 建立庫存活動「尾牙」：期間內高麗菜的安全庫存 2000g、最大庫存量 15000g（日期請改成包含今天）
+# 同一項食材的活動期間不可重疊（409）；老闆建立時要加上 "storeId"
+# @name campaign
+POST {{host}}/api/stock-level-campaigns
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "尾牙",
+  "startDate": "2026-12-01",
+  "endDate": "2026-12-31",
+  "items": [
+    { "ingredientId": 1, "safetyStock": 2000, "maxStockQty": 15000 },
+    { "ingredientId": 2, "safetyStock": 1500, "maxStockQty": 6000 }
+  ]
+}
+
+### 35. 叫貨量超過最大庫存量：照樣建立（201），warnings 附上「超過最大庫存量」的提醒
+POST {{host}}/api/purchase-orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 1, "quantity": 20000 } ] }
+
+### 36. 查看修改紀錄（老闆看全部門市、店長看自己門市；員工 403）
+GET {{host}}/api/stock-level-history?ingredientId=1
+Authorization: Bearer {{token}}
+
+### 37. 刪除庫存活動：版本號以 If-Match 標頭帶入（沒帶回 428）；刪除後回到平常值，紀錄仍保留
+DELETE {{host}}/api/stock-level-campaigns/{{campaign.response.body.id}}
+Authorization: Bearer {{token}}
+If-Match: "{{campaign.response.body.rowVersion}}"
+
+### ==================== 收貨入庫與短收結案（PR 2-4） ====================
+# 規則：已核准、部分到貨的單可以收貨，可以分好幾次；每一項分成實收（入庫）與拒收（不入庫、要填原因）
+# 累計實收不可超過 叫貨數量 ×（1 ＋ 超收容差%），容差在送出叫貨單時固定；超過回 422
+# 收貨要帶叫貨單的 rowVersion：連按兩次或兩人同時收貨，只會入庫一次（第二次回 409）
+# 請依序執行：38 → 39 → 40 → 41 → 42（第 27-1 個請求建立的老闆直接叫貨單是「已核准」，可以拿來收貨）
+
+### 38. 列出已核准、可以收貨的叫貨單
+# @name approvedOrders
+GET {{host}}/api/purchase-orders?status=Approved
+Authorization: Bearer {{token}}
+
+### 39. 收貨：高麗菜到了 2000g，其中 200g 爛掉拒收（入庫 1800g，狀態變成部分到貨）
+# 回應附上叫貨單收貨後的狀態與 purchaseOrderRowVersion，接著收下一批時使用
+# @name receipt
+POST {{host}}/api/purchase-orders/{{approvedOrders.response.body.$[0].id}}/receipts
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "rowVersion": "{{approvedOrders.response.body.$[0].rowVersion}}",
+  "note": "司機遲到 30 分鐘",
+  "lines": [ { "ingredientId": 1, "acceptedQty": 1800, "rejectedQty": 200, "rejectReason": "外層菜葉爛掉" } ]
+}
+
+### 40. 用同一個 rowVersion 再送一次（模擬連按兩次）：應回 409，庫存不會再加
+POST {{host}}/api/purchase-orders/{{approvedOrders.response.body.$[0].id}}/receipts
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "rowVersion": "{{approvedOrders.response.body.$[0].rowVersion}}",
+  "lines": [ { "ingredientId": 1, "acceptedQty": 1800 } ]
+}
+
+### 41. 查看這張單的收貨紀錄（員工也看得到；收貨單不含金額）
+GET {{host}}/api/purchase-orders/{{approvedOrders.response.body.$[0].id}}/receipts
+Authorization: Bearer {{token}}
+
+### 42. 供應商說剩下的不補了：短收結案（必須填原因；之後不能再收貨，未到的量不再算在途）
+POST {{host}}/api/purchase-orders/{{approvedOrders.response.body.$[0].id}}/close
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "reason": "供應商缺貨，剩下的不補" }
+
+### ==================== 營運報表（PR 2-5） ====================
+# 期間以台灣日期計算（含頭尾），最多 366 天；營業額與成本用出餐「當時」的售價與每份成本
+# 店長只看自己門市；老闆可以加 &storeId=1 指定門市，不指定＝全部門市合計；員工只能看低庫存清單
+# 日期請改成有出餐紀錄的期間（先執行第 8 個請求出餐）
+
+### 43. 每日營運快報：每天的份數、營業額、食材成本與成本率、進貨金額，和上週同一天比較
+GET {{host}}/api/reports/daily-summary?from=2026-12-01&to=2026-12-07
+Authorization: Bearer {{token}}
+
+### 44. 商品銷售排行：份數、營業額、成本率、毛利、營業額占比（依營業額由高到低）
+GET {{host}}/api/reports/product-sales?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{token}}
+
+### 45. 食材消耗：理論用量（出餐依配方扣的量）、進貨量、理論成本
+GET {{host}}/api/reports/consumption?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{token}}
+
+### 46. 低庫存清單：低於安全庫存的食材與建議叫貨量（員工也看得到，只有數量沒有金額）
+GET {{host}}/api/reports/low-stock
+Authorization: Bearer {{token}}
+
+### 47. 期間不合理：結束日期早於開始日期（應回 400）
+GET {{host}}/api/reports/daily-summary?from=2026-12-07&to=2026-12-01
+Authorization: Bearer {{token}}
+
+### ==================== 連鎖總部報表（PR 2-5b） ====================
+# 都有金額：老闆與店長可以看（店長只看自己門市），員工不能看；老闆可以加 &storeId=1 指定門市
+
+### 48. 門市比較：每家店一列（份數、營業額、食材成本率、進貨金額、庫存價值、拒收次數）
+GET {{host}}/api/reports/store-comparison?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{bossToken}}
+
+### 49. 庫存價值：每項食材的庫存 × 目前單價，依價值排序，附合計（不需要期間）
+GET {{host}}/api/reports/inventory-valuation
+Authorization: Bearer {{bossToken}}
+
+### 50. 收貨稽核：拒收明細與拒收金額、下單與收貨為同一人的收貨單（各最多 500 筆）
+GET {{host}}/api/reports/receipt-audit?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{bossToken}}
+
+### 51. 拆單標記：同一門市同一食材，7 天內多張店長自行核准的單，合計超過單張上限（只標記、不阻擋）
+GET {{host}}/api/reports/split-order-flags?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{bossToken}}
+
+### ==================== 餐廳規模與業態（PR 2-9） ====================
+# 老闆選擇規模與業態，系統帶入建議值（老闆可不可以建單、成本目標值；報表期間不會被重設）；之後仍可個別調整
+# 規模：SingleStore（單店）、MultiStore（中型）、Chain（大型連鎖）；業態：QuickService、Beverage、FullService、Buffet
+
+### 52. 查看目前的設定（customizations 列出和建議值不同的項目；targetPrimeCostPercent＝食材＋人事）
+GET {{host}}/api/settings
+Authorization: Bearer {{bossToken}}
+
+### 53. 套用「大型連鎖・速食」的建議值（老闆不再建單、目標 29%／27%）；執行 55 改回預設
+POST {{host}}/api/settings/preset
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "scale": "Chain", "businessType": "QuickService" }
+
+### 54. 個別調整：只改有送的項目（例如改用 13 期，起始日必填）
+PUT {{host}}/api/settings
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "reportingPeriod": "FourWeekPeriods", "periodAnchorDate": "2026-01-05", "targetFoodCostPercent": 31.5 }
+
+### 55. 改回預設（單店・正餐）
+POST {{host}}/api/settings/preset
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "scale": "SingleStore", "businessType": "FullService" }
+
+### 56. 報表期間：與這段日期重疊的期間（自然月或 13 期，依設定）
+GET {{host}}/api/reporting-periods?from=2026-01-01&to=2026-06-30
+Authorization: Bearer {{token}}
+
+### ==================== 損耗登記（PR 2-10） ====================
+# 原因只能是固定清單：Expired（過期腐壞）、Dropped（掉落污染）、PrepError（做錯重做）、OverPrep（備料過量）、
+# StaffMeal（員工餐）、Comp（招待）、Donation（捐贈）；沒有「其他」
+# requestId（選填）：每次登記產生一個新的 GUID，重送同一個請求只會扣一次
+
+### 57. 店長登記損耗（高麗菜過期 200g、豬肉片掉落 50g；應回 201，庫存跟著扣）
+POST {{host}}/api/waste
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "requestId": "3f0c9a52-6c1e-4f6b-9a0d-2b7c1e5d8a41", "lines": [ { "ingredientId": 1, "quantity": 200, "reason": "Expired", "note": "冷藏太久" }, { "ingredientId": 2, "quantity": 50, "reason": "Dropped" } ] }
+
+### 58. 用同一個 requestId 再送一次（模擬網路逾時後重送）：回傳第一次的結果，庫存不會再扣
+POST {{host}}/api/waste
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "requestId": "3f0c9a52-6c1e-4f6b-9a0d-2b7c1e5d8a41", "lines": [ { "ingredientId": 1, "quantity": 200, "reason": "Expired", "note": "冷藏太久" }, { "ingredientId": 2, "quantity": 50, "reason": "Dropped" } ] }
+
+### 59. 損耗紀錄（員工也看得到，但沒有金額）與損耗報表（老闆、店長）
+GET {{host}}/api/waste?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/reports/waste?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{token}}
+
+### ==================== 盤點（PR 2-11） ====================
+# 流程：開始（盤點中）→ 輸入數量（可以分好幾次、好幾個人）→ 送出（待確認）→ 確認（依差異調整庫存）
+# 盲盤：盤點單上看不到系統數量；員工（盤點的人）在盤點期間，食材清單、低庫存清單與錯誤訊息也不顯示盤點中食材的庫存。
+# 老闆、店長是確認的人，本來就看得到庫存（叫貨要用）；要防止店長自己盤、自己照抄，請開啟「盤點與確認分開」（連鎖預設）
+# 系統數量＝輸入數量「那一刻」的庫存；確認時「庫存 ＋ 差異」，盤點期間的出餐、收貨不會被蓋掉
+
+### 60. 店長開始盤點：只盤高麗菜與豬肉片（部分盤點）；不送 ingredientIds＝全盤。同一家店同時只能有一張進行中的盤點
+# @name count
+POST {{host}}/api/inventory-counts
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "ingredientIds": [1, 2], "note": "每週盤高價食材" }
+
+@countId = {{count.response.body.id}}
+
+### 61. 輸入盤點數量（可以只送部分品項；同一項輸入不同的數量會覆蓋，數量沒變的項目不更新）
+# 先記在紙上、之後才輸入時，帶上實際數到的時間 countedAt：系統數量回推到那個時間（目前庫存 − 之後的異動），
+# 數完到輸入之間的出餐、收貨、損耗才不會被算成差異。不帶＝輸入當下；不能早於開始盤點、不能在未來
+PUT {{host}}/api/inventory-counts/{{countId}}/lines
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "ingredientId": 1, "countedQty": 4450 }, { "ingredientId": 2, "countedQty": 2950, "countedAt": "{{$datetime iso8601}}" } ] }
+
+### 62. 送出（每一項都要有數量，否則 422 列出還沒盤的食材）
+# @name submitted
+POST {{host}}/api/inventory-counts/{{countId}}/submit
+Authorization: Bearer {{token}}
+
+### 63. 檢視差異：送出後店長看得到系統數量、差異、差異金額與差異 %；requiresOwnerApproval＝超過門檻要老闆確認
+GET {{host}}/api/inventory-counts/{{countId}}
+Authorization: Bearer {{token}}
+
+### 64. 確認並調整庫存（帶上檢視時的 rowVersion；中間有人退回又送出會回 409）
+# 大型連鎖預設：輸入數量或送出的人不能確認（403），差異超過 2% 要老闆確認（403）
+POST {{host}}/api/inventory-counts/{{countId}}/confirm
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "rowVersion": "{{submitted.response.body.rowVersion}}" }
+
+### 65. 盤點單列表（可依狀態篩選：InProgress、Submitted、Completed、Cancelled）
+GET {{host}}/api/inventory-counts?status=Completed&take=20
+Authorization: Bearer {{token}}
+
+### 66. 退回重盤（待確認 → 盤點中）與取消（完成前都可以，不調整庫存）都要填原因；這裡示範對已完成的單操作：應回 409
+POST {{host}}/api/inventory-counts/{{countId}}/cancel
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "reason": "示範：已完成的盤點不能取消" }
+
+### ==================== 食材差異與期間結算（PR 2-12） ====================
+
+### 67. 實際 vs 理論食材差異：理論（出餐）、已登記損耗、無法解釋（盤點短少）三欄；老闆要指定 storeId
+GET {{host}}/api/reports/food-variance?from=2026-12-01&to=2026-12-31&storeId=1
+Authorization: Bearer {{bossToken}}
+
+### 68. 結算上個月（期間要已結束、沒有進行中的盤點；大型連鎖要有期末全盤）；結算後報表數字固定
+POST {{host}}/api/period-closings
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "periodStart": "2026-11-01" }
+
+### 69. 已結算的期間
+GET {{host}}/api/period-closings
+Authorization: Bearer {{token}}
+
+### ==================== 費用與損益表（PR 2-13） ====================
+
+### 70. 店長輸入本月的人事與費用（金額 0＝清除；已結算的期間不能改）
+PUT {{host}}/api/expenses
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "periodStart": "2026-12-01", "items": [ { "category": "Salaries", "amount": 180000 }, { "category": "Benefits", "amount": 36000 }, { "category": "Rent", "amount": 60000 }, { "category": "Utilities", "amount": 15000 } ] }
+
+### 71. 老闆輸入總部費用（不指定門市）
+PUT {{host}}/api/expenses
+Authorization: Bearer {{bossToken}}
+Content-Type: application/json
+
+{ "periodStart": "2026-12-01", "items": [ { "category": "HeadquartersOverhead", "amount": 50000 } ] }
+
+### 72. 門市損益（USAR；單店到主要成本、中型到門市淨利、大型連鎖到四牆利潤）
+GET {{host}}/api/reports/profit-and-loss?periodStart=2026-12-01
+Authorization: Bearer {{token}}
+
+### 73. 公司損益：各店合計再扣總部費用（老闆不指定門市）
+GET {{host}}/api/reports/profit-and-loss?periodStart=2026-12-01
+Authorization: Bearer {{bossToken}}

@@ -24,4 +24,27 @@ public static class CurrentUserExtensions
             ? storeId
             : throw new InvalidOperationException("Token 缺少門市資訊，拒絕以不限門市的權限處理");
     }
+
+    /// <summary>
+    /// 能否看到成本資訊（食材單價、叫貨金額）：老闆與店長可以，員工不行。
+    /// 採白名單：之後新增的角色預設看不到（設計文件第 2 節：員工只看營運資訊）
+    /// </summary>
+    public static bool CanSeeCosts(this ClaimsPrincipal user) =>
+        user.IsInRole(Roles.Owner) || user.IsInRole(Roles.Manager);
+
+    /// <summary>
+    /// 能否檢視盤點差異（系統數量）：老闆與店長（確認盤點的人）。其他人是「盤點的人」，
+    /// 盲盤期間看不到盤點單上食材的庫存（PR 2-11，設計文件 3.9）。白名單：新角色預設看不到。
+    /// 店長也可以盤點，但店長本來就要看庫存叫貨，不對店長隱藏；店長盤點又確認時會標記，
+    /// 開啟「盤點與確認分開」（連鎖預設）後就不能自己確認
+    /// </summary>
+    public static bool CanReviewInventoryCounts(this ClaimsPrincipal user) =>
+        user.IsInRole(Roles.Owner) || user.IsInRole(Roles.Manager);
+
+    /// <summary>目前使用者的 Id（JWT 的 sub），用於記錄「誰建立、誰核准」等操作者</summary>
+    /// <remarks>與 GetStoreScope 相同：Token 缺少使用者 Id 屬於異常，直接丟出例外，不記錄成錯誤的操作者</remarks>
+    public static int GetUserId(this ClaimsPrincipal user) =>
+        int.TryParse(user.FindFirstValue(AppClaims.UserId), out var userId)
+            ? userId
+            : throw new InvalidOperationException("Token 缺少使用者 Id");
 }
