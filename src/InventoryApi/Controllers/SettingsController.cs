@@ -41,6 +41,10 @@ public class SettingsController(AppDbContext db, TimeProvider clock) : Controlle
             settings.RequireSeparateCountConfirmer = separate;
         if (req.CountVarianceApprovalPercent is decimal threshold)
             settings.CountVarianceApprovalPercent = threshold;
+        if (req.FoodVarianceAlertPercent is decimal alert)
+            settings.FoodVarianceAlertPercent = alert;
+        if (req.RequireFullCountToClose is bool requireCount)
+            settings.RequireFullCountToClose = requireCount;
 
         if (req.ReportingPeriod == nameof(ReportingPeriodType.CalendarMonth))
         {

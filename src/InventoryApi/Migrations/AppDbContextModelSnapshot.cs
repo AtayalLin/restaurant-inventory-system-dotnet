@@ -464,6 +464,47 @@ namespace InventoryApi.Migrations
                     b.ToTable("InventoryCountParticipants");
                 });
 
+            modelBuilder.Entity("InventoryApi.Models.PeriodClosing", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("ClosedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ClosedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly>("PeriodEnd")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("PeriodStart")
+                        .HasColumnType("date");
+
+                    b.Property<string>("SnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("StoreId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClosedByUserId");
+
+                    b.HasIndex("StoreId", "PeriodStart")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PeriodClosings_StoreId_PeriodStart");
+
+                    b.ToTable("PeriodClosings", t =>
+                        {
+                            t.HasCheckConstraint("CK_PeriodClosings_Range", "[PeriodStart] <= [PeriodEnd]");
+                        });
+                });
+
             modelBuilder.Entity("InventoryApi.Models.Product", b =>
                 {
                     b.Property<int>("Id")
@@ -1178,6 +1219,10 @@ namespace InventoryApi.Migrations
                         .HasPrecision(4, 1)
                         .HasColumnType("decimal(4,1)");
 
+                    b.Property<decimal>("FoodVarianceAlertPercent")
+                        .HasPrecision(4, 1)
+                        .HasColumnType("decimal(4,1)");
+
                     b.Property<bool>("OwnerCanCreatePurchaseOrders")
                         .HasColumnType("bit");
 
@@ -1188,6 +1233,9 @@ namespace InventoryApi.Migrations
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<bool>("RequireFullCountToClose")
+                        .HasColumnType("bit");
 
                     b.Property<bool>("RequireSeparateCountConfirmer")
                         .HasColumnType("bit");
@@ -1221,6 +1269,8 @@ namespace InventoryApi.Migrations
 
                             t.HasCheckConstraint("CK_SystemSettings_CountVariance", "[CountVarianceApprovalPercent] BETWEEN 0 AND 100");
 
+                            t.HasCheckConstraint("CK_SystemSettings_FoodVarianceAlert", "[FoodVarianceAlertPercent] BETWEEN 0 AND 100");
+
                             t.HasCheckConstraint("CK_SystemSettings_PeriodAnchor", "[ReportingPeriod] <> 'FourWeekPeriods' OR [PeriodAnchorDate] IS NOT NULL");
 
                             t.HasCheckConstraint("CK_SystemSettings_ReportingPeriod", "[ReportingPeriod] IN ('CalendarMonth', 'FourWeekPeriods')");
@@ -1236,8 +1286,10 @@ namespace InventoryApi.Migrations
                             Id = 1,
                             BusinessType = "FullService",
                             CountVarianceApprovalPercent = 0m,
+                            FoodVarianceAlertPercent = 0m,
                             OwnerCanCreatePurchaseOrders = true,
                             ReportingPeriod = "CalendarMonth",
+                            RequireFullCountToClose = false,
                             RequireSeparateCountConfirmer = false,
                             Scale = "SingleStore",
                             TargetFoodCostPercent = 30m,
@@ -1379,6 +1431,23 @@ namespace InventoryApi.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("InventoryApi.Models.PeriodClosing", b =>
+                {
+                    b.HasOne("InventoryApi.Models.AppUser", "ClosedBy")
+                        .WithMany()
+                        .HasForeignKey("ClosedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("InventoryApi.Models.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ClosedBy");
                 });
 
             modelBuilder.Entity("InventoryApi.Models.Product", b =>

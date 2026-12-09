@@ -19,6 +19,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public const string UxPurchaseOrderLineIngredient = "IX_PurchaseOrderLines_PurchaseOrderId_IngredientId";
     public const string UxStockLogRequest = "UX_StockLogs_RequestId";
     public const string UxOpenInventoryCountPerStore = "UX_InventoryCounts_StoreId_Open";
+    public const string UxPeriodClosing = "UX_PeriodClosings_StoreId_PeriodStart";
     public const string FkInventoryCountLineIngredient = "FK_InventoryCountLines_Ingredients_IngredientId";
     public const string UxDefaultPolicyPerStore = "IX_StoreApprovalPolicies_StoreId_Default";
     public const string FkCampaignItemIngredient = "FK_StockLevelCampaignItems_Ingredients_IngredientId";
@@ -46,6 +47,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<InventoryCount> InventoryCounts => Set<InventoryCount>();
     public DbSet<InventoryCountLine> InventoryCountLines => Set<InventoryCountLine>();
     public DbSet<InventoryCountParticipant> InventoryCountParticipants => Set<InventoryCountParticipant>();
+    public DbSet<PeriodClosing> PeriodClosings => Set<PeriodClosing>();
 
     /// <summary>
     /// 讀取系統設定（只有一筆）。那一筆萬一不存在（例如被誤刪），採用模型的預設值，
@@ -191,6 +193,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 t.HasCheckConstraint("CK_SystemSettings_Targets",
                     "[TargetFoodCostPercent] BETWEEN 0 AND 100 AND [TargetLaborCostPercent] BETWEEN 0 AND 100");
                 t.HasCheckConstraint("CK_SystemSettings_CountVariance", "[CountVarianceApprovalPercent] BETWEEN 0 AND 100");
+                t.HasCheckConstraint("CK_SystemSettings_FoodVarianceAlert", "[FoodVarianceAlertPercent] BETWEEN 0 AND 100");
             });
 
             // 預設值以「單店的小餐廳不用改任何設定就能使用」為原則（設計文件 3.7）。
@@ -210,6 +213,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 TargetLaborCostPercent = 30m,
                 RequireSeparateCountConfirmer = false,
                 CountVarianceApprovalPercent = 0m,
+                FoodVarianceAlertPercent = 0m,
+                RequireFullCountToClose = false,
             });
         });
 
@@ -331,6 +336,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             count.HasOne<AppUser>().WithMany().HasForeignKey(c => c.ReturnedByUserId).OnDelete(DeleteBehavior.Restrict);
             count.HasOne<AppUser>().WithMany().HasForeignKey(c => c.CancelledByUserId).OnDelete(DeleteBehavior.Restrict);
             count.HasMany(c => c.Lines).WithOne().HasForeignKey(l => l.InventoryCountId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<PeriodClosing>(closing =>
+        {
+            closing.HasIndex(c => new { c.StoreId, c.PeriodStart }).IsUnique().HasDatabaseName(UxPeriodClosing);   // 同一家店、同一期只結算一次（同時結算由唯一索引擋下）
+            closing.HasOne<Store>().WithMany().HasForeignKey(c => c.StoreId).OnDelete(DeleteBehavior.Restrict);
+            closing.HasOne(c => c.ClosedBy).WithMany().HasForeignKey(c => c.ClosedByUserId).OnDelete(DeleteBehavior.Restrict);
+            closing.ToTable(t => t.HasCheckConstraint("CK_PeriodClosings_Range", "[PeriodStart] <= [PeriodEnd]"));
         });
 
         modelBuilder.Entity<InventoryCountParticipant>(participant =>

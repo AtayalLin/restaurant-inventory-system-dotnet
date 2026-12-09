@@ -53,6 +53,16 @@ public class SystemSetting
     [Microsoft.EntityFrameworkCore.Precision(4, 1)]
     public decimal CountVarianceApprovalPercent { get; set; }
 
+    /// <summary>
+    /// 食材差異的提醒門檻（%，小數一位；0＝不設）（PR 2-12）：實際與理論食材成本的差距占營業額超過這個比例時，
+    /// 差異報表標示提醒（Restaurant365 的 variance cap）。中型與大型連鎖預設 2%（業界常說 2% 以內算控管良好）
+    /// </summary>
+    [Microsoft.EntityFrameworkCore.Precision(4, 1)]
+    public decimal FoodVarianceAlertPercent { get; set; }
+
+    /// <summary>期末沒有全盤不能結算（PR 2-12）：大型連鎖預設開啟（每期全盤，期與期才能比較）</summary>
+    public bool RequireFullCountToClose { get; set; }
+
     public int? UpdatedByUserId { get; set; }
     public DateTime? UpdatedAt { get; set; }
 }

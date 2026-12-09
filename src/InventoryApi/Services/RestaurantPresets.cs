@@ -25,7 +25,8 @@ public static class RestaurantPresets
     /// <summary>建議值（不含規模與業態本身）</summary>
     public record Values(bool OwnerCanCreatePurchaseOrders, ReportingPeriodType ReportingPeriod, DateOnly? PeriodAnchorDate,
         decimal TargetFoodCostPercent, decimal TargetLaborCostPercent,
-        bool RequireSeparateCountConfirmer, decimal CountVarianceApprovalPercent);
+        bool RequireSeparateCountConfirmer, decimal CountVarianceApprovalPercent,
+        decimal FoodVarianceAlertPercent, bool RequireFullCountToClose);
 
     public static Values For(RestaurantScale scale, BusinessType businessType)
     {
@@ -45,7 +46,10 @@ public static class RestaurantPresets
             TargetLaborCostPercent: labor,
             // 盤點（PR 2-11）：大型連鎖要求盤點與確認分開、差異超過 2% 要老闆確認；單店、中型只標記、不設門檻
             RequireSeparateCountConfirmer: scale == RestaurantScale.Chain,
-            CountVarianceApprovalPercent: scale == RestaurantScale.Chain ? 2.0m : 0m);
+            CountVarianceApprovalPercent: scale == RestaurantScale.Chain ? 2.0m : 0m,
+            // 差異報表（PR 2-12）：中型、大型連鎖預設在差異超過營業額 2% 時提醒；單店不設。大型連鎖期末沒有全盤不能結算
+            FoodVarianceAlertPercent: scale == RestaurantScale.SingleStore ? 0m : 2.0m,
+            RequireFullCountToClose: scale == RestaurantScale.Chain);
     }
 
     /// <summary>
@@ -62,6 +66,8 @@ public static class RestaurantPresets
         setting.TargetLaborCostPercent = values.TargetLaborCostPercent;
         setting.RequireSeparateCountConfirmer = values.RequireSeparateCountConfirmer;
         setting.CountVarianceApprovalPercent = values.CountVarianceApprovalPercent;
+        setting.FoodVarianceAlertPercent = values.FoodVarianceAlertPercent;
+        setting.RequireFullCountToClose = values.RequireFullCountToClose;
     }
 
     /// <summary>
@@ -79,6 +85,8 @@ public static class RestaurantPresets
         if (setting.TargetLaborCostPercent != values.TargetLaborCostPercent) changed.Add("targetLaborCostPercent");
         if (setting.RequireSeparateCountConfirmer != values.RequireSeparateCountConfirmer) changed.Add("requireSeparateCountConfirmer");
         if (setting.CountVarianceApprovalPercent != values.CountVarianceApprovalPercent) changed.Add("countVarianceApprovalPercent");
+        if (setting.FoodVarianceAlertPercent != values.FoodVarianceAlertPercent) changed.Add("foodVarianceAlertPercent");
+        if (setting.RequireFullCountToClose != values.RequireFullCountToClose) changed.Add("requireFullCountToClose");
         return changed;
     }
 }
