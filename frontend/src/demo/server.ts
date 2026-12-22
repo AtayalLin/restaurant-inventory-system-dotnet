@@ -91,9 +91,10 @@ function ingredientDto(i: Ing, c: Ctx) {
   // 盲盤：店員在盤點進行中看不到系統數量
   const hidden = c.user.role === 'Staff' && db.counts.some(x => x.storeId === i.storeId && x.status === 'InProgress' && x.lines.some(l => l.ingredientId === i.id))
   return {
-    id: i.id, storeId: i.storeId, name: i.name, unit: i.unit, stock: hidden ? null : i.stock, safetyStock: safety, maxStockQty: max,
+    // 最上層是平常的標準量；stockLevel 是目前生效的值（活動期間套用活動的值），與後端 IngredientResponse 相同
+    id: i.id, storeId: i.storeId, name: i.name, unit: i.unit, stock: hidden ? null : i.stock, safetyStock: i.safetyStock, maxStockQty: i.maxStockQty,
     minOrderQty: i.minOrderQty, enforceMinOrderQty: i.enforceMinOrderQty, unitCost: canSeeCost(c) ? i.unitCost : null,
-    stockLevel: { safetyStock: i.safetyStock, maxStockQty: i.maxStockQty, campaignId: active?.campaign.id ?? null, campaignName: active?.campaign.name ?? null },
+    stockLevel: { safetyStock: safety, maxStockQty: max, campaignId: active?.campaign.id ?? null, campaignName: active?.campaign.name ?? null },
     pendingQty, inTransitQty, suggestedOrderQty: hidden ? null : max > 0 ? Math.max(0, max - i.stock - pendingQty - inTransitQty) : null,
     belowSafetyStock: !hidden && i.stock < safety, stockHiddenForCount: hidden, rowVersion: rv(i.version),
   }
@@ -119,25 +120,26 @@ function dayTotals(date: string, storeId: number) {
   return { servings, sales, foodCost }
 }
 
-/** 某家門市某一天的進貨金額：有實際收貨的單據就用單據；其他日子用示範公式（每週一、三、五進貨，約兩天多的用量） */
+/** 某家門市某一天的進貨金額：示範公式的定期進貨（每週一、三、五，約兩天多的用量；今天還沒進）＋ 當天實際收貨的叫貨單 */
 function purchaseAmount(date: string, storeId: number) {
   const real = db.orders.filter(o => o.storeId === storeId && o.receivedOn === date)
-  if (real.length) return real.reduce((s, o) => s + o.lines.reduce((a, l) => a + l.receivedQty * l.unitCost, 0), 0)
-  if (date === taipeiDate()) return 0
+    .reduce((s, o) => s + o.lines.reduce((a, l) => a + l.receivedQty * l.unitCost, 0), 0)
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay()
-  return [1, 3, 5].includes(weekday) ? Math.round(dayTotals(date, storeId).foodCost * 2.3 / 10) * 10 : 0
+  const regular = date !== taipeiDate() && [1, 3, 5].includes(weekday) ? Math.round(dayTotals(date, storeId).foodCost * 2.3 / 10) * 10 : 0
+  return regular + real
 }
 
 function dailySummary(from: string, to: string, stores: number[]) {
-  let previous: number | null = null
   const days = eachDay(from, to).map(date => {
     let servings = 0, sales = 0, foodCost = 0, purchase = 0
     for (const s of stores) {
       const t = dayTotals(date, s)
       servings += t.servings; sales += t.sales; foodCost += t.foodCost; purchase += purchaseAmount(date, s)
     }
-    const change = previous ? round((sales - previous) / previous * 100, 1) : null
-    previous = sales
+    // 比上週同一天成長多少 %（與後端 DailySummaryBuilder 相同）；上週同一天沒有營業額時為 null
+    const lastWeekDate = new Date(`${date}T00:00:00Z`); lastWeekDate.setUTCDate(lastWeekDate.getUTCDate() - 7)
+    const lastWeek = stores.reduce((a, s) => a + dayTotals(lastWeekDate.toISOString().slice(0, 10), s).sales, 0)
+    const change = lastWeek ? round((sales - lastWeek) / lastWeek * 100, 1) : null
     return { date, servings, sales: round(sales), foodCost: round(foodCost), foodCostPercent: pct(foodCost, sales), purchaseAmount: round(purchase), salesChangePercent: change }
   })
   const sum = (k: 'servings' | 'sales' | 'foodCost' | 'purchaseAmount') => round(days.reduce((s, d) => s + d[k], 0))
@@ -182,11 +184,11 @@ function foodVariance(storeId: number, from: string, to: string) {
       if (r) theoreticalQty += n * r.quantity
     })
     const wasteQty = db.waste.filter(w => w.ingredientId === i.id && w.date >= from && w.date <= to).reduce((s, w) => s + w.quantity, 0)
-    const unexplainedQty = round(theoreticalQty * (0.005 + (i.id % 5) * 0.005))
+    const unexplainedQty = Math.round(theoreticalQty * (0.005 + (i.id % 5) * 0.005))
     const used = theoreticalQty + wasteQty + unexplainedQty
-    const purchasedQty = round(used * 1.02)
+    const purchasedQty = Math.round(used * 1.02)
     const closingQty = i.stock
-    const openingQty = Math.max(0, round(closingQty - purchasedQty + used))
+    const openingQty = Math.max(0, Math.round(closingQty - purchasedQty + used))
     return { ingredientId: i.id, name: i.name, openingQty, purchasedQty, closingQty, theoreticalQty: round(theoreticalQty), wasteQty, unexplainedQty, actualCost: round(used * i.unitCost), _i: i }
   })
   const costOf = (k: 'theoreticalQty' | 'wasteQty' | 'unexplainedQty') => round(rows.reduce((s, r) => s + r[k] * r._i.unitCost, 0))
@@ -568,7 +570,7 @@ const routes: [string, RegExp, string | null, Handler][] = [
   }],
   ['GET', /^\/api\/reports\/low-stock$/, 'reports.lowStock', c => ok(db.ingredients.filter(i => storeScope(c).includes(i.storeId))
     .map(i => ingredientDto(i, c)).filter(i => i.belowSafetyStock || i.stockHiddenForCount)
-    .map(i => ({ ingredientId: i.id, name: i.name, unit: i.unit, stock: i.stock, safetyStock: i.safetyStock, stockHiddenForCount: i.stockHiddenForCount })))],
+    .map(i => ({ ingredientId: i.id, name: i.name, unit: i.unit, stock: i.stock, safetyStock: i.stockLevel.safetyStock, stockHiddenForCount: i.stockHiddenForCount })))],
   ['GET', /^\/api\/reports\/food-variance$/, 'reports.operations', c =>
     ok(foodVariance(storeScope(c, Number(c.query.get('storeId')) || 1)[0]!, c.query.get('from')!, c.query.get('to')!))],
   ['GET', /^\/api\/reports\/profit-and-loss$/, 'reports.operations', c => {
