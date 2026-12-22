@@ -62,7 +62,8 @@ async function saveExpenses(e: SubmitEvent) {
       <p v-if="error" class="callout danger">{{ error }}</p>
       <template v-if="company">
         <div class="kpis">
-          <KpiCard label="公司利潤" :value="fmtMoney(company.companyProfit)" :sub="fmtPct(company.companyProfitPercent)" :kind="company.companyProfit < 0 ? 'alert' : 'good'" />
+          <KpiCard label="公司利潤" :value="fmtMoney(company.companyProfit)" :sub="`利潤率 ${fmtPct(company.companyProfitPercent)}`" :kind="company.companyProfit < 0 ? 'alert' : 'good'"
+            :badge="company.companyProfit < 0 ? { text: '虧損', tone: 'alert' } : { text: '獲利', tone: 'good' }" />
           <KpiCard label="總部費用" :value="fmtMoney(company.headquartersOverhead)" sub="四牆利潤之後才扣" />
         </div>
         <div class="card"><h3>全部門市合計 <span class="muted">{{ company.periodName }}</span></h3><PnlTable :lines="company.totals" /></div>

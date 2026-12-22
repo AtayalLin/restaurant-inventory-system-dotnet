@@ -7,5 +7,9 @@ import '@fontsource-variable/fraunces'
 import '@fontsource/ibm-plex-mono/latin-400.css'
 import '@fontsource/ibm-plex-mono/latin-600.css'
 import './styles/app.css'
+import { applySavedTheme } from './lib/theme'
+
+// 先套用使用者選過的淺色／深色主題，再掛載畫面
+applySavedTheme()
 
 createApp(App).use(createPinia()).use(router).mount('#app')
