@@ -8,6 +8,8 @@ import { fmtMoney, fmtPct, fmtQty, fmtTime, taipeiDate } from '@/lib/format'
 import { pageState, run, withLoading } from '@/lib/ui'
 import KpiCard from '@/components/KpiCard.vue'
 import StoreSelect from '@/components/StoreSelect.vue'
+import StackBar from '@/components/StackBar.vue'
+import { targetBadge } from '@/lib/viz'
 
 const session = useSession()
 pageState.subtitle = '實際用量 ＝ 理論（出餐）＋ 已登記損耗 ＋ 無法解釋的差異（盤點短少）'
@@ -18,7 +20,6 @@ const v = ref<FoodVariance | null>(null)
 const error = ref('')
 const period = computed(() => periods.value.find(p => p.start === periodStart.value))
 const ended = computed(() => !!period.value && period.value.end < taipeiDate())
-const total = computed(() => Math.max(v.value?.actualCost ?? 0, 0.0001))
 
 async function loadReport() {
   if (!period.value) return
@@ -55,22 +56,20 @@ async function close(e: MouseEvent) {
     <div class="kpis">
       <KpiCard label="營業額" :value="fmtMoney(v.sales)" />
       <KpiCard label="理論食材成本率" :value="fmtPct(v.theoreticalFoodCostPercent)" :sub="fmtMoney(v.theoreticalCost)" />
-      <KpiCard label="實際食材成本率" :value="fmtPct(v.actualFoodCostPercent)" :sub="`目標 ${v.targetFoodCostPercent}%`"
-        :kind="(v.actualFoodCostPercent ?? 0) > v.targetFoodCostPercent ? 'alert' : 'good'" />
-      <KpiCard label="差異（占營業額）" :value="fmtPct(v.variancePercent)" :sub="v.varianceAlertPercent ? `提醒門檻 ${v.varianceAlertPercent}%` : '未設提醒門檻'" :kind="v.varianceAlert ? 'alert' : ''" />
+      <KpiCard label="實際食材成本率" :value="fmtPct(v.actualFoodCostPercent)" :sub="`目標 ${v.targetFoodCostPercent}% 以下`"
+        :kind="(v.actualFoodCostPercent ?? 0) > v.targetFoodCostPercent ? 'alert' : 'good'"
+        :badge="targetBadge(v.actualFoodCostPercent, v.targetFoodCostPercent)" :meter="{ value: v.actualFoodCostPercent, target: v.targetFoodCostPercent }" />
+      <KpiCard label="差異（占營業額）" :value="fmtPct(v.variancePercent)" :sub="v.varianceAlertPercent ? `提醒門檻 ${v.varianceAlertPercent}%` : '未設提醒門檻'" :kind="v.varianceAlert ? 'alert' : ''"
+        :badge="v.varianceAlert ? { text: '要追查', tone: 'alert' } : v.varianceAlertPercent ? { text: '在門檻內', tone: 'good' } : null" />
     </div>
     <p v-if="session.settings?.requireFullCountToClose && !v.hasClosingFullCount && !v.closed" class="callout warn">這家店設定要求期末全盤：期間最後 7 天內還沒有完成的全盤，結算會被拒絕</p>
-    <div class="card"><h3>實際食材成本的組成</h3>
-      <div class="stacked" aria-label="實際食材成本組成">
-        <span :style="{ width: `${v.theoreticalCost / total * 100}%`, background: 'var(--accent)' }" title="理論" />
-        <span :style="{ width: `${v.wasteCost / total * 100}%`, background: '#f0a830' }" title="已登記損耗" />
-        <span :style="{ width: `${Math.max(v.unexplainedCost, 0) / total * 100}%`, background: 'var(--danger)' }" title="無法解釋" />
-      </div>
-      <div class="legend">
-        <span><i style="background:var(--accent)" />理論 {{ fmtMoney(v.theoreticalCost) }}</span>
-        <span><i style="background:#f0a830" />已登記損耗 {{ fmtMoney(v.wasteCost) }}</span>
-        <span><i style="background:var(--danger)" />無法解釋 {{ fmtMoney(v.unexplainedCost) }}</span>
-      </div>
+    <div class="card"><h3>實際食材成本的組成 <span class="muted">實際 {{ fmtMoney(v.actualCost) }}</span></h3>
+      <!-- 理論＝依配方應該用掉的；損耗＝有登記的；無法解釋＝盤點短少（斜紋＋⚠，最需要追查） -->
+      <StackBar name="實際食材成本組成" :parts="[
+        { label: '理論（依配方）', value: v.theoreticalCost, color: 'var(--viz-1)' },
+        { label: '已登記損耗', value: v.wasteCost, color: 'var(--viz-4)' },
+        { label: '無法解釋', value: v.unexplainedCost, color: 'var(--danger)', hatch: true },
+      ]" />
     </div>
     <div class="card"><h3>各食材 <span class="muted">依實際成本排序</span></h3>
       <div class="table-wrap"><table>

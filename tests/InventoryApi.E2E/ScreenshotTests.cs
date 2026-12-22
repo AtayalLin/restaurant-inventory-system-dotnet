@@ -40,9 +40,14 @@ public class ScreenshotTests(ApiServerFixture server)
             periodStart, items = new[] { new { category = "Salaries", amount = 180m }, new { category = "Rent", amount = 60m }, new { category = "Utilities", amount = 20m } },
         } });
 
-        async Task Shot(string username, string hash, string file, int width = 1440, int height = 900)
+        // dark = true：以系統深色模式開啟（前端跟隨 prefers-color-scheme 切換深色主題）
+        async Task Shot(string username, string hash, string file, int width = 1440, int height = 900, bool dark = false)
         {
-            var context = await browser.NewContextAsync(new() { ViewportSize = new() { Width = width, Height = height }, DeviceScaleFactor = 1 });
+            var context = await browser.NewContextAsync(new()
+            {
+                ViewportSize = new() { Width = width, Height = height }, DeviceScaleFactor = 1,
+                ColorScheme = dark ? ColorScheme.Dark : ColorScheme.Light,
+            });
             var page = await context.NewPageAsync();
             await page.GotoAsync(server.BaseUrl + "/");
             await page.FillAsync("#login-username", username);
@@ -63,6 +68,8 @@ public class ScreenshotTests(ApiServerFixture server)
             await login.ScreenshotAsync(new() { Path = Path.Combine(output, "00-登入.png"), Animations = ScreenshotAnimations.Disabled });
 
             await Shot("boss", "", "01-老闆-總部儀表板.png");
+            await Shot("boss", "", "15-老闆-總部儀表板-深色.png", dark: true);
+            await Shot("manager1", "reports", "16-店長-營運報表.png");
             await Shot("boss", "pnl", "02-老闆-損益表.png");
             await Shot("boss", "settings", "03-老闆-餐廳設定.png");
             await Shot("boss", "policies", "13-老闆-核准規則.png");
