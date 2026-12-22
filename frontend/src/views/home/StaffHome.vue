@@ -5,6 +5,7 @@ import type { InventoryCountSummary, LowStockRow } from '@/api/types'
 import { useSession } from '@/stores/session'
 import { fmtQty } from '@/lib/format'
 import { pageState, withLoading } from '@/lib/ui'
+import Icon from '@/components/Icon.vue'
 
 const session = useSession()
 pageState.subtitle = `${session.business.label}・現場作業`
@@ -20,10 +21,10 @@ withLoading(async () => {
 
 <template>
   <div class="tiles">
-    <RouterLink class="tile" to="/serve"><span class="ico">🍽️</span><strong>{{ session.business.serveTitle }}</strong><span class="muted">{{ session.business.hint }}</span></RouterLink>
-    <RouterLink class="tile" to="/waste"><span class="ico">🗑️</span><strong>登記損耗</strong><span class="muted">過期、掉落、做錯都要記</span></RouterLink>
-    <RouterLink class="tile" to="/receive"><span class="ico">🚚</span><strong>收貨</strong><span class="muted">點收實收與拒收</span></RouterLink>
-    <RouterLink class="tile" to="/count"><span class="ico">📋</span><strong>盤點</strong>
+    <RouterLink class="tile" to="/serve"><Icon class="ico" name="serve" /><strong>{{ session.business.serveTitle }}</strong><span class="muted">{{ session.business.hint }}</span></RouterLink>
+    <RouterLink class="tile" to="/waste"><Icon class="ico" name="waste" /><strong>登記損耗</strong><span class="muted">過期、掉落、做錯都要記</span></RouterLink>
+    <RouterLink class="tile" to="/receive"><Icon class="ico" name="receive" /><strong>收貨</strong><span class="muted">點收實收與拒收</span></RouterLink>
+    <RouterLink class="tile" to="/count"><Icon class="ico" name="count" /><strong>盤點</strong>
       <span class="muted"><span v-if="openCount" class="pill accent">盤點單 #{{ openCount.id }} 進行中</span><template v-else>目前沒有盤點</template></span></RouterLink>
   </div>
   <div class="card">
@@ -32,8 +33,8 @@ withLoading(async () => {
       <thead><tr><th>食材</th><th class="num">庫存</th><th class="num">安全庫存</th></tr></thead>
       <tbody>
         <tr v-for="r in low" :key="r.ingredientId"><td>{{ r.name }}</td>
-          <td class="num low">{{ r.stockHiddenForCount ? '🔒 盤點中' : `${fmtQty(r.stock)} ${r.unit}` }}</td><td class="num">{{ fmtQty(r.safetyStock) }}</td></tr>
-        <tr v-if="!low.length"><td colspan="3" class="empty">目前都夠 👍</td></tr>
+          <td class="num low">{{ r.stockHiddenForCount ? '盤點中' : `${fmtQty(r.stock)} ${r.unit}` }}</td><td class="num">{{ fmtQty(r.safetyStock) }}</td></tr>
+        <tr v-if="!low.length"><td colspan="3" class="empty">目前都夠</td></tr>
       </tbody>
     </table></div>
   </div>

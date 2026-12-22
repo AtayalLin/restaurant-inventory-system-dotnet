@@ -50,7 +50,7 @@ async function closeEditor(changed: boolean) { editing.value = null; if (changed
       <tbody>
         <tr v-for="i in rows" :key="i.id" :data-name="i.name">
           <td>{{ i.name }}</td>
-          <td class="num" :class="{ low: i.belowSafetyStock }">{{ i.stockHiddenForCount ? '🔒 盤點中' : `${fmtQty(i.stock)} ${i.unit}` }}</td>
+          <td class="num" :class="{ low: i.belowSafetyStock }">{{ i.stockHiddenForCount ? '盤點中' : `${fmtQty(i.stock)} ${i.unit}` }}</td>
           <td class="num">{{ fmtQty(i.stockLevel.safetyStock) }}</td>
           <template v-if="showCost"><td class="num">{{ i.unitCost ?? '—' }}</td><td class="num">{{ fmtQty(i.suggestedOrderQty) }}</td></template>
           <td><StatusPill :status="i.belowSafetyStock ? ['該補貨', 'danger'] : ['正常', 'ok']" />

@@ -6,6 +6,7 @@ import type { Product, Shortage } from '@/api/types'
 import { useSession } from '@/stores/session'
 import { fmtMoney, fmtQty } from '@/lib/format'
 import { pageState, run, toast, withLoading } from '@/lib/ui'
+import Icon from '@/components/Icon.vue'
 
 const session = useSession()
 const b = computed(() => session.business)
@@ -50,7 +51,7 @@ async function sendTray(e: Event) {
         <div v-for="p in products" :key="p.id" class="serve-item" :class="{ picked: tray.get(p.id) }" :data-pick="p.id" role="button" tabindex="0"
           @click="pick(p)" @keydown.enter.prevent="pick(p)" @keydown.space.prevent="pick(p)">
           <span v-if="tray.get(p.id)" class="count" :data-count="p.id">{{ tray.get(p.id) }}</span>
-          <span style="font-size:34px" aria-hidden="true">🥤</span>
+          <Icon class="serve-cup" name="cup" />
           <span class="name">{{ p.name }}</span><span class="price">{{ fmtMoney(p.price) }}</span>
         </div>
       </template>
