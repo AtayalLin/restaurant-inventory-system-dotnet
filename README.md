@@ -25,9 +25,12 @@
 
 ## 試用方式
 
+**[線上 Demo：打開就能操作](https://atayallin.github.io/restaurant-inventory-system-dotnet/)**｜選老闆、店長或店員直接進入，不需要帳號密碼。
+
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/AtayalLin/restaurant-inventory-system-dotnet?quickstart=1)
 
-- **不用安裝**：點上面的按鈕，GitHub 會在雲端建好 .NET 10、Node 24 與 SQL Server，自動建立資料表並打開瀏覽器（使用試用者自己的 GitHub 免費額度，第一次約需數分鐘）。
+- **線上 Demo（最快）**：前端搭配瀏覽器內的假 API，資料都是標明的**示範用假資料**，不連後端與資料庫；重新整理就還原。交易、樂觀鎖與權限的真正檢查在後端，由下方的測試驗證。
+- **完整系統（Codespaces）**：點上面的按鈕，GitHub 會在雲端建好 .NET 10、Node 24 與 SQL Server，自動建立資料表並打開瀏覽器（使用試用者自己的 GitHub 免費額度，第一次約需數分鐘）。
 - **Docker 一鍵啟動**：`Copy-Item .env.example .env`，填入密碼與金鑰後執行 `docker compose --profile app up -d --build`，打開 http://localhost:8088/ 。
 - **示範帳號**：`boss`、`manager1`、`staff1`，密碼見 [本地測試流程](docs/本地測試流程.md)。
 

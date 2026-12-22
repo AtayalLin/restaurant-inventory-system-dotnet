@@ -11,6 +11,8 @@ import { readToken } from '@/api/client'
 import { taipeiDate } from '@/lib/format'
 import { theme, toggleTheme } from '@/lib/theme'
 import Icon from '@/components/Icon.vue'
+import DemoBanner from '@/demo/DemoBanner.vue'
+import { DEMO_MODE } from '@/demo/mode'
 
 const session = useSession()
 const route = useRoute()
@@ -45,6 +47,14 @@ async function submit() {
 
 function pick(user: string) { username.value = user; passwordInput.value?.focus() }
 
+// 線上示範版的一鍵登入：示範 API 不檢查密碼，直接以該身分進入
+const DEMO_LOGINS = [
+  { user: 'boss', label: '老闆', hint: '三家門市的經營數字、損益表，核准超出規則的叫貨單' },
+  { user: 'manager1', label: '店長', hint: '高雄總店的叫貨、收貨、盤點確認、食材差異' },
+  { user: 'staff1', label: '店員', hint: '出餐扣庫存、收貨、盲盤輸入，看不到任何金額' },
+]
+function demoLogin(user: string) { username.value = user; password.value = 'demo'; submit() }
+
 function logout() { session.logout(); router.replace('/home') }
 
 onMounted(async () => {
@@ -57,6 +67,8 @@ onMounted(async () => {
 </script>
 
 <template>
+  <!-- 線上示範版（GitHub Pages）才顯示：標示畫面上的資料是示範用假資料 -->
+  <DemoBanner v-if="DEMO_MODE" />
   <!-- 登入畫面 -->
   <section v-if="ready && !session.me" class="login-view">
     <aside class="login-hero" aria-hidden="true">
@@ -87,7 +99,15 @@ onMounted(async () => {
         <button id="login-submit" type="submit" class="btn btn-primary btn-lg" :disabled="submitting">登入</button>
         <p id="login-error" class="form-error" role="alert">{{ loginError }}</p>
       </form>
-      <div class="demo-accounts">
+      <div v-if="DEMO_MODE" id="demo-logins" class="demo-accounts">
+        <p>選一個身分直接進入（示範用假資料，不需要密碼）</p>
+        <div class="demo-logins">
+          <button v-for="d in DEMO_LOGINS" :key="d.user" type="button" class="demo-login" :data-demo-login="d.user" :disabled="submitting" @click="demoLogin(d.user)">
+            <strong>{{ d.label }}</strong><small>{{ d.hint }}</small>
+          </button>
+        </div>
+      </div>
+      <div v-else class="demo-accounts">
         <p>示範帳號（點一下帶入）</p>
         <div class="chips">
           <button type="button" class="chip" data-user="boss" @click="pick('boss')">老闆 boss</button>

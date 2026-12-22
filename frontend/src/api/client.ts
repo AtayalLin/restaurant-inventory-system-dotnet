@@ -14,6 +14,14 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...extraHeaders }
   const token = readToken()
   if (token) headers.Authorization = `Bearer ${token}`
+  // 線上示範（GitHub Pages 版，建置時 VITE_DEMO=true）：改由瀏覽器內的假 API 回應，資料是示範用假資料。
+  // 一般建置時這個條件在編譯期就是 false，假 API 的程式不會被打包進去
+  if (import.meta.env.VITE_DEMO === 'true') {
+    const { demoApi } = await import('@/demo/server')
+    const result = await demoApi(method, path, body, headers)
+    if (result.status === 401 && path !== '/api/auth/login') { clearToken(); window.dispatchEvent(new Event('auth:expired')) }
+    return result as ApiResult<T>
+  }
   let response: Response
   try {
     response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
