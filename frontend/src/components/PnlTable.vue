@@ -1,9 +1,10 @@
 <script setup lang="ts">
-// 損益表：小計列加粗、超過目標標紅與 ⚠、可以展開費用細項
+// 損益表：小計列加粗、超過目標標紅與警示圖示、可以展開費用細項
 // 「占營業額」欄附小長條：長度＝占比（0～100%），黑色刻度＝目標，超過目標整條變紅
 // 利潤類小計若為負數，整列標紅（虧損一眼就看得到）
 import type { PnlLine } from '@/api/types'
 import { fmtMoney, fmtPct } from '@/lib/format'
+import Icon from './Icon.vue'
 
 defineProps<{ lines: PnlLine[]; withDetails?: boolean }>()
 const subtotal = new Set(['grossProfit', 'primeCost', 'controllableProfit', 'operatingProfit', 'fourWallEbitda', 'netProfit'])
@@ -29,7 +30,7 @@ const clamp = (v: number | null) => `${Math.min(Math.max(v ?? 0, 0), 100).toFixe
                 <span :class="{ low: l.overTarget }">{{ fmtPct(l.percentOfSales) }}</span>
               </span>
             </td>
-            <td class="num">{{ l.targetPercent == null ? '' : fmtPct(l.targetPercent) }}<span v-if="l.overTarget" class="over-mark"> ⚠ 超標</span></td>
+            <td class="num">{{ l.targetPercent == null ? '' : fmtPct(l.targetPercent) }}<span v-if="l.overTarget" class="over-mark"><Icon class="icon-inline" name="alert" />超標</span></td>
           </tr>
           <template v-if="withDetails && l.details">
             <tr v-for="d in l.details.filter(x => x.amount)" :key="d.category" class="detail">

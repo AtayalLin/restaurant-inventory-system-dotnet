@@ -181,7 +181,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .nav a:hover { background: rgba(255, 255, 255, .05); opacity: 1; }
 .nav a.active { background: rgba(255, 255, 255, .08); opacity: 1; font-weight: 600; }
 .nav a.active::before { transform: scaleY(1); }
-.nav .ico { width: 22px; text-align: center; filter: saturate(.85); }
+.nav .ico { width: 19px; height: 19px; flex: none; opacity: .9; }
+.nav a.active .ico { color: var(--accent); opacity: 1; }
 .nav .badge { margin-left: auto; background: #e9a23b; color: #2e1d00; border-radius: 999px; font-size: 11px; padding: 1px 7px; font-weight: 700; font-family: var(--font-mono); }
 .sidebar-foot { border-top: 1px solid rgba(255, 255, 255, .08); padding: 14px 8px 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .whoami { display: flex; flex-direction: column; font-size: 13.5px; }
@@ -292,7 +293,7 @@ td a:not(.btn):hover { text-decoration-color: var(--accent); }
 .tile::after { content: "→"; position: absolute; right: 18px; top: 20px; color: var(--accent); opacity: 0; transform: translateX(-6px); transition: all .2s var(--ease); font-weight: 700; }
 .tile:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
 .tile:hover::after { opacity: 1; transform: none; }
-.tile .ico { font-size: 30px; }
+.tile .ico { width: 34px; height: 34px; color: var(--accent); stroke-width: 1.6; }
 .tile strong { font-size: 18px; }
 
 /* ---------- 出餐（依業態） ---------- */
@@ -354,7 +355,8 @@ body[data-type="Beverage"] .serve-item:hover { box-shadow: var(--shadow-lift); }
 .choice strong { font-size: 15px; }
 .choice small { color: var(--muted); font-size: 12px; line-height: 1.45; }
 .choice.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
-.choice.active::after { content: "✓"; position: absolute; top: 10px; right: 12px; color: var(--accent); font-weight: 800; font-size: 13px; }
+/* 已選取：右上角畫一個勾（用邊框畫，不用 emoji） */
+.choice.active::after { content: ""; position: absolute; top: 12px; right: 14px; width: 5px; height: 10px; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 
 /* ---------- 通知 ---------- */
 .toast:empty { display: none; }
@@ -395,7 +397,7 @@ body[data-type="Beverage"] .serve-item:hover { box-shadow: var(--shadow-lift); }
   .tabbar a { flex: 1 0 64px; color: var(--side-ink); text-decoration: none; font-size: 11px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; border-radius: 8px; opacity: .7; position: relative; }
   .tabbar a.active { opacity: 1; background: rgba(255, 255, 255, .08); }
   .tabbar a.active::before { content: ""; position: absolute; top: -6px; left: 30%; right: 30%; height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
-  .tabbar .ico { font-size: 18px; }
+  .tabbar .ico { width: 20px; height: 20px; }
   .bar-row { grid-template-columns: 80px 1fr 70px; }
 }
 
@@ -570,3 +572,10 @@ body[data-type="Beverage"] .serve-item:hover { box-shadow: var(--shadow-lift); }
   .chart svg { height: 200px; }
 }
 .chart + .table-wrap { margin-top: 20px; }
+
+/* ---------- 線條圖示（components/Icon.vue） ---------- */
+.icon { display: inline-block; flex: none; vertical-align: middle; }
+.icon-inline { width: 1.05em; height: 1.05em; margin: 0 3px 0 4px; vertical-align: -0.16em; }
+.kpi-badge .icon-inline { margin: 0 1px 0 0; stroke-width: 2.4; }
+.warn-mark { color: var(--danger); }
+.serve-cup { width: 34px; height: 34px; color: var(--accent); stroke-width: 1.6; }

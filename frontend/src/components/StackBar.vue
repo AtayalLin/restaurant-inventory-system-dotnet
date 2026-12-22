@@ -5,6 +5,7 @@
 // - hatch：斜紋，標示需要注意的那一段（例如「無法解釋的差異」），不只靠顏色
 import { computed } from 'vue'
 import { fmtMoney } from '@/lib/format'
+import Icon from './Icon.vue'
 
 const props = defineProps<{
   parts: { label: string; value: number; color: string; hatch?: boolean }[]
@@ -25,7 +26,7 @@ const show = (v: number) => (props.format ?? fmtMoney)(v)
   <div class="stack-legend">
     <div v-for="p in parts" :key="p.label">
       <i :style="{ background: p.color }" :class="{ hatch: p.hatch }" />
-      <span>{{ p.label }}{{ p.hatch ? ' ⚠' : '' }}</span>
+      <span>{{ p.label }}<Icon v-if="p.hatch" class="icon-inline warn-mark" name="alert" label="需要追查" /></span>
       <b>{{ show(p.value) }}<small>{{ share(p.value).toFixed(1) }}%</small></b>
     </div>
   </div>

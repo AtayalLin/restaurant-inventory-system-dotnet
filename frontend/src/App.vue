@@ -10,6 +10,7 @@ import { pageState, toastState, withLoading } from '@/lib/ui'
 import { readToken } from '@/api/client'
 import { taipeiDate } from '@/lib/format'
 import { theme, toggleTheme } from '@/lib/theme'
+import Icon from '@/components/Icon.vue'
 
 const session = useSession()
 const route = useRoute()
@@ -110,7 +111,7 @@ onMounted(async () => {
       </div>
       <nav id="nav" class="nav" aria-label="主要功能">
         <RouterLink v-for="item in nav" :key="item.key" :to="`/${item.key}`" :data-page="item.key" active-class="active">
-          <span class="ico" aria-hidden="true">{{ item.icon }}</span><span>{{ item.text(session) }}</span>
+          <Icon class="ico" :name="item.icon" /><span>{{ item.text(session) }}</span>
         </RouterLink>
       </nav>
       <div class="sidebar-foot">
@@ -142,7 +143,7 @@ onMounted(async () => {
     </main>
     <nav id="tabbar" class="tabbar" aria-label="主要功能（手機）">
       <RouterLink v-for="item in nav" :key="item.key" :to="`/${item.key}`" :data-page="item.key" active-class="active">
-        <span class="ico" aria-hidden="true">{{ item.icon }}</span><span>{{ item.text(session) }}</span>
+        <Icon class="ico" :name="item.icon" /><span>{{ item.text(session) }}</span>
       </RouterLink>
     </nav>
   </div>

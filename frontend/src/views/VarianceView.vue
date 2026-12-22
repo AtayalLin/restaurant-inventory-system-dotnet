@@ -64,7 +64,7 @@ async function close(e: MouseEvent) {
     </div>
     <p v-if="session.settings?.requireFullCountToClose && !v.hasClosingFullCount && !v.closed" class="callout warn">這家店設定要求期末全盤：期間最後 7 天內還沒有完成的全盤，結算會被拒絕</p>
     <div class="card"><h3>實際食材成本的組成 <span class="muted">實際 {{ fmtMoney(v.actualCost) }}</span></h3>
-      <!-- 理論＝依配方應該用掉的；損耗＝有登記的；無法解釋＝盤點短少（斜紋＋⚠，最需要追查） -->
+      <!-- 理論＝依配方應該用掉的；損耗＝有登記的；無法解釋＝盤點短少（斜紋＋警示圖示，最需要追查） -->
       <StackBar name="實際食材成本組成" :parts="[
         { label: '理論（依配方）', value: v.theoreticalCost, color: 'var(--viz-1)' },
         { label: '已登記損耗', value: v.wasteCost, color: 'var(--viz-4)' },

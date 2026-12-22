@@ -14,6 +14,7 @@ import BarList from '@/components/BarList.vue'
 import LineChart from '@/components/LineChart.vue'
 import PnlTable from '@/components/PnlTable.vue'
 import StackBar from '@/components/StackBar.vue'
+import Icon from '@/components/Icon.vue'
 
 const session = useSession()
 const s = computed(() => session.settings!)
@@ -87,7 +88,7 @@ withLoading(async () => {
     <div class="table-wrap"><table>
       <thead><tr><th>門市</th><th class="num">營業額</th><th class="num">食材成本率</th><th class="num">進貨</th><th class="num">庫存價值</th><th class="num">拒收筆數</th></tr></thead>
       <tbody><tr v-for="r in sortedStores" :key="r.storeId"><td>{{ r.storeName }}</td><td class="num">{{ fmtMoney(r.sales) }}</td>
-        <td class="num" :class="{ low: (r.foodCostPercent ?? 0) > s.targetFoodCostPercent }">{{ fmtPct(r.foodCostPercent) }}{{ (r.foodCostPercent ?? 0) > s.targetFoodCostPercent ? ' ⚠' : '' }}</td>
+        <td class="num" :class="{ low: (r.foodCostPercent ?? 0) > s.targetFoodCostPercent }">{{ fmtPct(r.foodCostPercent) }}<Icon v-if="(r.foodCostPercent ?? 0) > s.targetFoodCostPercent" class="icon-inline" name="alert" label="超過目標" /></td>
         <td class="num">{{ fmtMoney(r.purchaseAmount) }}</td><td class="num">{{ fmtMoney(r.inventoryValue) }}</td>
         <td class="num"><span v-if="r.rejectedReceiptLines" class="pill warn">{{ r.rejectedReceiptLines }}</span><span v-else class="muted">0</span></td></tr></tbody>
     </table></div>

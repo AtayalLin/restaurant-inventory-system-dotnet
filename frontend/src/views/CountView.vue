@@ -8,6 +8,7 @@ import { COUNT_STATUS } from '@/lib/business'
 import { fmtMoney, fmtPct, fmtQty, fmtTime } from '@/lib/format'
 import { pageState, run, toast, withLoading } from '@/lib/ui'
 import StatusPill from '@/components/StatusPill.vue'
+import Icon from '@/components/Icon.vue'
 
 const session = useSession()
 const reviewer = session.can('inventoryCounts.confirm')
@@ -68,7 +69,7 @@ function withReason(e: MouseEvent, action: 'return' | 'cancel', label: string, p
   <div v-else class="card">
     <h3>盤點單 #{{ current.id }}（{{ current.scope === 'Full' ? '全盤' : '部分盤點' }}） <StatusPill :status="COUNT_STATUS[current.status]" />
       <span class="muted">已盤 {{ current.countedLineCount }}／{{ current.lineCount }} 項</span></h3>
-    <p v-if="reviewing && current.requiresOwnerApproval" class="callout danger">⚠ 差異超過門檻（或盤點中有人改過別人的數量），需要老闆確認</p>
+    <p v-if="reviewing && current.requiresOwnerApproval" class="callout danger"><Icon class="icon-inline" name="alert" /> 差異超過門檻（或盤點中有人改過別人的數量），需要老闆確認</p>
     <p v-if="reviewing" class="callout">系統庫存價值 {{ fmtMoney(current.systemValue) }}，差異金額 <strong>{{ fmtMoney(current.varianceValue) }}</strong>（{{ fmtPct(current.variancePercent) }}）</p>
     <div class="table-wrap"><table>
       <thead><tr><th>食材</th><th class="num">盤點數量</th><template v-if="reviewing"><th class="num">系統數量</th><th class="num">差異</th><th class="num">差異金額</th></template><th>輸入</th></tr></thead>

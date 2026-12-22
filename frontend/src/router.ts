@@ -23,23 +23,24 @@ import SettingsView from '@/views/SettingsView.vue'
 
 type Session = ReturnType<typeof useSession>
 
+// icon：圖示名稱（對應 components/Icon.vue 的線條圖示）
 export interface NavItem { key: string; icon: string; text: (s: Session) => string; show: (s: Session) => boolean }
 
 export const NAV: NavItem[] = [
-  { key: 'home', icon: '🏠', text: () => '首頁', show: () => true },
-  { key: 'serve', icon: '🍽️', text: s => s.business.serveTitle, show: s => s.can('serve') },
-  { key: 'stock', icon: '📦', text: () => '庫存', show: s => s.can('ingredients.view') },
-  { key: 'orders', icon: '🧾', text: () => '叫貨單', show: s => s.can('purchaseOrders.view') },
-  { key: 'receive', icon: '🚚', text: () => '收貨', show: s => s.can('receipts.create') },
-  { key: 'waste', icon: '🗑️', text: () => '損耗', show: s => s.can('waste.log') },
-  { key: 'count', icon: '📋', text: () => '盤點', show: s => s.can('inventoryCounts.count') || s.can('inventoryCounts.confirm') },
-  { key: 'products', icon: '🍱', text: () => '商品與配方', show: s => s.can('products.view') && s.me?.role !== 'Staff' },
-  { key: 'reports', icon: '📊', text: () => '營運報表', show: s => s.can('reports.operations') },
-  { key: 'variance', icon: '⚖️', text: () => '食材差異', show: s => s.can('reports.operations') },
-  { key: 'pnl', icon: '💰', text: () => '損益表', show: s => s.can('reports.operations') && s.can('costs.view') },
-  { key: 'policies', icon: '✅', text: () => '核准規則', show: s => s.can('approvalPolicies.view') },
-  { key: 'campaigns', icon: '📈', text: () => '庫存活動', show: s => s.can('stockLevels.manage') },
-  { key: 'settings', icon: '⚙️', text: () => '餐廳設定', show: s => s.can('settings.manage') },
+  { key: 'home', icon: 'home', text: () => '首頁', show: () => true },
+  { key: 'serve', icon: 'serve', text: s => s.business.serveTitle, show: s => s.can('serve') },
+  { key: 'stock', icon: 'stock', text: () => '庫存', show: s => s.can('ingredients.view') },
+  { key: 'orders', icon: 'orders', text: () => '叫貨單', show: s => s.can('purchaseOrders.view') },
+  { key: 'receive', icon: 'receive', text: () => '收貨', show: s => s.can('receipts.create') },
+  { key: 'waste', icon: 'waste', text: () => '損耗', show: s => s.can('waste.log') },
+  { key: 'count', icon: 'count', text: () => '盤點', show: s => s.can('inventoryCounts.count') || s.can('inventoryCounts.confirm') },
+  { key: 'products', icon: 'products', text: () => '商品與配方', show: s => s.can('products.view') && s.me?.role !== 'Staff' },
+  { key: 'reports', icon: 'reports', text: () => '營運報表', show: s => s.can('reports.operations') },
+  { key: 'variance', icon: 'variance', text: () => '食材差異', show: s => s.can('reports.operations') },
+  { key: 'pnl', icon: 'pnl', text: () => '損益表', show: s => s.can('reports.operations') && s.can('costs.view') },
+  { key: 'policies', icon: 'policies', text: () => '核准規則', show: s => s.can('approvalPolicies.view') },
+  { key: 'campaigns', icon: 'campaigns', text: () => '庫存活動', show: s => s.can('stockLevels.manage') },
+  { key: 'settings', icon: 'settings', text: () => '餐廳設定', show: s => s.can('settings.manage') },
 ]
 
 const ORDER: Record<Role, string[]> = {

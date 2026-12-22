@@ -7,6 +7,7 @@
 import { computed } from 'vue'
 import TargetMeter from './TargetMeter.vue'
 import Sparkline from './Sparkline.vue'
+import Icon from './Icon.vue'
 
 const props = defineProps<{
   label: string; value: string; sub?: string; kind?: '' | 'alert' | 'good'
@@ -14,8 +15,8 @@ const props = defineProps<{
   meter?: { value: number | null | undefined; target: number } | null
   spark?: number[]
 }>()
-// 徽章的箭頭：上升 ▲、下降 ▼、持平 ＝、超標 !、達標 ✓
-const icon = computed(() => ({ up: '▲', down: '▼', flat: '＝', alert: '!', good: '✓' })[props.badge?.tone ?? 'flat'])
+// 徽章的符號：上升 ▲、下降 ▼、持平 ＝（文字符號）；超標、達標用線條圖示
+const icon = computed(() => ({ up: '▲', down: '▼', flat: '＝', alert: '', good: '' })[props.badge?.tone ?? 'flat'])
 </script>
 
 <template>
@@ -26,7 +27,7 @@ const icon = computed(() => ({ up: '▲', down: '▼', flat: '＝', alert: '!', 
     <Sparkline v-else-if="spark && spark.length > 1" :values="spark" />
     <!-- 底列：狀態徽章＋說明文字 -->
     <div class="kpi-foot">
-      <span v-if="badge" class="kpi-badge" :class="badge.tone"><span aria-hidden="true">{{ icon }}</span>{{ badge.text }}</span>
+      <span v-if="badge" class="kpi-badge" :class="badge.tone"><Icon v-if="badge.tone === 'alert' || badge.tone === 'good'" class="icon-inline" :name="badge.tone === 'alert' ? 'alert' : 'check'" /><span v-else aria-hidden="true">{{ icon }}</span>{{ badge.text }}</span>
       <span class="sub">{{ sub }}</span>
     </div>
   </div>
